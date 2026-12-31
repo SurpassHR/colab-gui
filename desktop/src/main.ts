@@ -220,6 +220,19 @@ async function createMainWindow() {
     },
   });
 
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (
+      (input.meta || input.control) &&
+      !input.alt &&
+      !input.shift &&
+      input.key.toLowerCase() === 'w'
+    ) {
+      event.preventDefault();
+      mainWindow?.webContents.send('colab:close-active-tab');
+    }
+  });
+
   const devUrl = process.env.COLAB_GUI_DEV_URL;
   if (devUrl) {
     await mainWindow.loadURL(devUrl);

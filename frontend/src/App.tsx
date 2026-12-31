@@ -15,11 +15,12 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import type { PanelKind } from './api/types';
+import type { FileEntry, PanelKind } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
 import { getPlatformBridge } from './platform/bridge';
 import { loadSavedLayout, PANEL_META, PANEL_MIN_SIZE, saveLayout } from './layout/presets';
 import { AccountsPanel } from './panels/AccountsPanel';
+import { FilePreviewPanel } from './panels/FilePreviewPanel';
 import { FileTreePanel } from './panels/FileTreePanel';
 import { PortsPanel } from './panels/PortsPanel';
 import { TelemetryPanel } from './panels/TelemetryPanel';
@@ -124,6 +125,34 @@ function Workbench() {
     }
   }, [attachTerminalPanel, isLiveMode, terminals]);
 
+  const openPreviewPanel = useCallback((entry: FileEntry) => {
+    const api = apiRef.current;
+    if (!api) return;
+    const panelId = `panel-preview-${entry.path}`;
+    const existing = api.getPanel(panelId);
+    if (existing) {
+      existing.api.setActive();
+      return;
+    }
+    const existingTerm = api.panels.find((p) => p.view.contentComponent === 'terminal');
+    const anchor = existingTerm ?? api.getPanel(PANEL_META.files.id);
+    const panel = api.addPanel({
+      id: panelId,
+      component: 'preview',
+      title: entry.name,
+      params: { entry },
+      position: anchor
+        ? {
+            referencePanel: anchor,
+            direction: existingTerm ? ('within' as const) : ('right' as const),
+          }
+        : undefined,
+      minimumWidth: 420,
+      minimumHeight: 280,
+    });
+    panel.api.setActive();
+  }, []);
+
   const restorePanel = useCallback((kind: PanelKind) => {
     const api = apiRef.current;
     if (!api) return;
@@ -167,6 +196,16 @@ function Workbench() {
     };
   }, []);
 
+  useEffect(() => {
+    return getPlatformBridge().onCloseActiveTab(() => {
+      const api = apiRef.current;
+      const active = api?.activePanel;
+      if (api && active) {
+        active.api.close();
+      }
+    });
+  }, []);
+
   const components = useMemo(
     () => ({
       accounts: (_props: IDockviewPanelProps) => (
@@ -176,7 +215,7 @@ function Workbench() {
           onOpenTerminal={stableOpenTerminal}
         />
       ),
-      files: (_props: IDockviewPanelProps) => <FileTreePanel />,
+      files: (_props: IDockviewPanelProps) => <FileTreePanel onOpenPreview={openPreviewPanel} />,
       ports: (_props: IDockviewPanelProps) => <PortsPanel />,
       telemetry: (_props: IDockviewPanelProps) => <TelemetryPanel />,
       terminal: (props: IDockviewPanelProps<{ terminalId: string }>) => (
@@ -188,8 +227,11 @@ function Workbench() {
           }}
         />
       ),
+      preview: (props: IDockviewPanelProps<{ entry: FileEntry }>) => (
+        <FilePreviewPanel entry={props.params.entry} onClose={() => props.api.close()} />
+      ),
     }),
-    [stableOpenTerminal],
+    [openPreviewPanel, stableOpenTerminal],
   );
 
   return (

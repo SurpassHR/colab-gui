@@ -31,6 +31,7 @@ export interface PlatformBridge {
   minimizeWindow: () => Promise<void>;
   toggleMaximizeWindow: () => Promise<boolean>;
   closeWindow: () => Promise<void>;
+  onCloseActiveTab: (callback: () => void) => () => void;
 }
 
 declare global {
@@ -58,6 +59,7 @@ declare global {
       ) => Promise<{ imported: number }>;
       openExternalUrl: (url: string) => Promise<void>;
       windowControl: (action: 'minimize' | 'toggle-maximize' | 'close') => Promise<boolean>;
+      onCloseActiveTab: (callback: () => void) => () => void;
     };
   }
 }
@@ -92,6 +94,9 @@ const browserFallbackBridge: PlatformBridge = {
     return false;
   },
   async closeWindow() {},
+  onCloseActiveTab() {
+    return () => {};
+  },
 };
 
 export function getPlatformBridge(): PlatformBridge {
@@ -114,6 +119,8 @@ export function getPlatformBridge(): PlatformBridge {
       closeWindow: async () => {
         await d.windowControl('close');
       },
+      onCloseActiveTab: (callback) =>
+        typeof d.onCloseActiveTab === 'function' ? d.onCloseActiveTab(callback) : () => {},
     };
   }
   return browserFallbackBridge;

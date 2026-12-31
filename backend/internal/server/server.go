@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"os"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -248,6 +251,23 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	for i := range sessions {
+		if sessions[i].DriveMounted || sessions[i].RemoteOnly || sessions[i].Status != "running" {
+			continue
+		}
+		mountPath := sessions[i].MountPath
+		if mountPath == "" {
+			mountPath = "/content/drive"
+		}
+		probeCtx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		_, probeErr := s.files.ListDir(probeCtx, id, sessions[i].Name, mountPath)
+		cancel()
+		if probeErr == nil {
+			sessions[i].DriveMounted = true
+			sessions[i].MountPath = mountPath
+			s.runner.MarkDriveMounted(id, sessions[i].Name, mountPath)
+		}
 	}
 	writeJSON(w, http.StatusOK, sessions)
 }
@@ -504,13 +524,101 @@ func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]bool{"ok": true})
 }
 
+var previewContentTypes = map[string]string{
+	".txt":   "text/plain; charset=utf-8",
+	".log":   "text/plain; charset=utf-8",
+	".md":    "text/markdown; charset=utf-8",
+	".csv":   "text/csv; charset=utf-8",
+	".tsv":   "text/tab-separated-values; charset=utf-8",
+	".json":  "application/json; charset=utf-8",
+	".jsonl": "application/json; charset=utf-8",
+	".yaml":  "text/yaml; charset=utf-8",
+	".yml":   "text/yaml; charset=utf-8",
+	".xml":   "application/xml; charset=utf-8",
+	".html":  "text/html; charset=utf-8",
+	".htm":   "text/html; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".js":    "text/javascript; charset=utf-8",
+	".mjs":   "text/javascript; charset=utf-8",
+	".jsx":   "text/javascript; charset=utf-8",
+	".ts":    "text/plain; charset=utf-8",
+	".tsx":   "text/plain; charset=utf-8",
+	".py":    "text/plain; charset=utf-8",
+	".ipynb": "application/json; charset=utf-8",
+	".go":    "text/plain; charset=utf-8",
+	".rs":    "text/plain; charset=utf-8",
+	".c":     "text/plain; charset=utf-8",
+	".cc":    "text/plain; charset=utf-8",
+	".cpp":   "text/plain; charset=utf-8",
+	".h":     "text/plain; charset=utf-8",
+	".hpp":   "text/plain; charset=utf-8",
+	".java":  "text/plain; charset=utf-8",
+	".rb":    "text/plain; charset=utf-8",
+	".sh":    "text/plain; charset=utf-8",
+	".bash":  "text/plain; charset=utf-8",
+	".zsh":   "text/plain; charset=utf-8",
+	".sql":   "text/plain; charset=utf-8",
+	".ini":   "text/plain; charset=utf-8",
+	".cfg":   "text/plain; charset=utf-8",
+	".conf":  "text/plain; charset=utf-8",
+	".toml":  "text/plain; charset=utf-8",
+	".env":   "text/plain; charset=utf-8",
+	".png":   "image/png",
+	".jpg":   "image/jpeg",
+	".jpeg":  "image/jpeg",
+	".gif":   "image/gif",
+	".webp":  "image/webp",
+	".bmp":   "image/bmp",
+	".svg":   "image/svg+xml",
+	".ico":   "image/x-icon",
+	".avif":  "image/avif",
+	".tif":   "image/tiff",
+	".tiff":  "image/tiff",
+	".mp3":   "audio/mpeg",
+	".wav":   "audio/wav",
+	".ogg":   "audio/ogg",
+	".oga":   "audio/ogg",
+	".m4a":   "audio/mp4",
+	".aac":   "audio/aac",
+	".flac":  "audio/flac",
+	".opus":  "audio/ogg",
+	".weba":  "audio/webm",
+	".mp4":   "video/mp4",
+	".webm":  "video/webm",
+	".ogv":   "video/ogg",
+	".mov":   "video/quicktime",
+	".m4v":   "video/x-m4v",
+	".mkv":   "video/x-matroska",
+	".avi":   "video/x-msvideo",
+	".pdf":   "application/pdf",
+}
+
+func previewContentType(name string) string {
+	ext := strings.ToLower(path.Ext(name))
+	if ct, ok := previewContentTypes[ext]; ok {
+		return ct
+	}
+	if ct := mime.TypeByExtension(ext); ct != "" {
+		return ct
+	}
+	return "application/octet-stream"
+}
+
 func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	remotePath := r.URL.Query().Get("path")
-	w.Header().Set("Content-Type", "application/octet-stream")
-	filename, err := s.files.DownloadStream(r.Context(), r.PathValue("id"), r.PathValue("name"), remotePath, w)
-	if filename != "" {
-		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	inline := r.URL.Query().Get("inline") == "1"
+	filename := path.Base(remotePath)
+	contentType := "application/octet-stream"
+	if inline {
+		contentType = previewContentType(filename)
 	}
+	w.Header().Set("Content-Type", contentType)
+	disposition := "attachment"
+	if inline {
+		disposition = "inline"
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": filename}))
+	_, err := s.files.DownloadStream(r.Context(), r.PathValue("id"), r.PathValue("name"), remotePath, w)
 	if err != nil {
 		if errors.Is(err, files.ErrInvalidPath) {
 			writeError(w, http.StatusBadRequest, err.Error())

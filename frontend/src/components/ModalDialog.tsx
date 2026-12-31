@@ -8,6 +8,7 @@ interface ModalDialogProps {
   onClose: () => void;
   children: React.ReactNode;
   widthClass?: string;
+  wide?: boolean;
 }
 
 export function ModalDialog({
@@ -17,6 +18,7 @@ export function ModalDialog({
   onClose,
   children,
   widthClass,
+  wide = false,
 }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = React.useId();
@@ -71,7 +73,7 @@ export function ModalDialog({
       aria-labelledby={titleId}
       onClose={handleClose}
       {...({ closedby: 'any' } as Record<string, string>)}
-      className={`colab-dialog ${widthClass ?? ''}`}
+      className={`colab-dialog ${wide ? 'colab-dialog-wide' : ''} ${widthClass ?? ''}`}
     >
       <div className="flex items-start justify-between gap-4 rounded-t-[10px] bg-[#151920] px-5 py-4">
         <div className="min-w-0">

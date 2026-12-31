@@ -22,4 +22,9 @@ contextBridge.exposeInMainWorld('colabDesktop', {
   openExternalUrl: (url: string) => ipcRenderer.invoke('colab:open-external-url', url),
   windowControl: (action: 'minimize' | 'toggle-maximize' | 'close') =>
     ipcRenderer.invoke('colab:window-control', action),
+  onCloseActiveTab: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('colab:close-active-tab', listener);
+    return () => ipcRenderer.removeListener('colab:close-active-tab', listener);
+  },
 });

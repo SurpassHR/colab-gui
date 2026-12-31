@@ -59,6 +59,12 @@ export class ApiClient {
     return `${this.baseUrl}/api/accounts/${encodeURIComponent(accountId)}/sessions/${encodeURIComponent(sessionName)}/files/download?${q.toString()}`;
   }
 
+  buildPreviewUrl(accountId: string, sessionName: string, remotePath: string): string {
+    const q = new URLSearchParams({ path: remotePath, inline: '1' });
+    if (this.token) q.set('token', this.token);
+    return `${this.baseUrl}/api/accounts/${encodeURIComponent(accountId)}/sessions/${encodeURIComponent(sessionName)}/files/download?${q.toString()}`;
+  }
+
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
     const headers = new Headers(init?.headers);
     if (this.token) headers.set('X-Colab-GUI-Token', this.token);

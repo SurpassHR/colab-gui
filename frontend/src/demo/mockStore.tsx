@@ -596,6 +596,23 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
             ? { ...prev, stage: 'mounted', logs: [...prev.logs, `Mounted at ${payload.mountPath}`] }
             : prev,
         );
+        if (payload.accountId && payload.sessionName) {
+          const mountedAccountId = payload.accountId;
+          const mountedSession = payload.sessionName;
+          const mountedPath = payload.mountPath || '/content/drive';
+          setAccounts((prev) =>
+            prev.map((a) =>
+              a.id !== mountedAccountId
+                ? a
+                : {
+                    ...a,
+                    sessions: a.sessions.map((s) =>
+                      s.name === mountedSession ? { ...s, driveMounted: true, mountPath: mountedPath } : s,
+                    ),
+                  },
+            ),
+          );
+        }
         void reloadLiveStateWith(apiClient);
         if (payload.accountId && payload.sessionName) {
           const mountedKey = sessionKey(payload.accountId, payload.sessionName);

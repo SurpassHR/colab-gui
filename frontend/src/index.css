@@ -88,6 +88,10 @@ dialog.colab-dialog[open] {
   display: block;
 }
 
+dialog.colab-dialog.colab-dialog-wide {
+  max-width: min(980px, calc(100vw - 32px));
+}
+
 dialog.colab-dialog:modal {
   overscroll-behavior: contain;
 }
@@ -159,6 +163,8 @@ dialog.colab-dialog::backdrop {
 
 .colab-dockview .dv-tab {
   padding-inline: 10px;
+  max-width: 210px;
+  min-width: 0;
 }
 
 .colab-dockview .dv-tab.dv-active-tab {
@@ -177,7 +183,16 @@ dialog.colab-dialog::backdrop {
   background: #191d24;
 }
 
+.colab-dockview .dv-default-tab {
+  min-width: 0;
+  overflow: hidden;
+}
+
 .colab-dockview .dv-default-tab-content {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.01em;

@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Eye,
   File as FileIcon,
   Folder,
   FolderOpen,
@@ -24,7 +25,11 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function FileTreePanel() {
+interface FileTreePanelProps {
+  onOpenPreview: (entry: FileEntry) => void;
+}
+
+export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
   const {
     isLiveMode,
     apiClient,
@@ -200,7 +205,7 @@ export function FileTreePanel() {
     return (
       <div key={entry.path}>
         <div
-          onClick={() => isDir && toggleDir(entry.path)}
+          onClick={() => (isDir ? toggleDir(entry.path) : onOpenPreview(entry))}
           onContextMenu={(e) => {
             e.preventDefault();
             openMenuAt(entry, e.clientX, e.clientY);
@@ -359,14 +364,27 @@ export function FileTreePanel() {
       <span ref={anchorRef} className="pointer-events-none fixed h-0 w-0" />
       <div ref={popoverRef} popover="auto" className="colab-popover fixed">
         {menuEntry?.type === 'file' && (
-          <button
-            type="button"
-            onClick={() => menuEntry && handleDownload(menuEntry)}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
-          >
-            <Download className="h-3.5 w-3.5 text-teal-accent" />
-            下载文件
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                if (menuEntry) onOpenPreview(menuEntry);
+                closeMenu();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+            >
+              <Eye className="h-3.5 w-3.5 text-amber-accent" />
+              预览文件
+            </button>
+            <button
+              type="button"
+              onClick={() => menuEntry && handleDownload(menuEntry)}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+            >
+              <Download className="h-3.5 w-3.5 text-teal-accent" />
+              下载文件
+            </button>
+          </>
         )}
         <button
           type="button"
