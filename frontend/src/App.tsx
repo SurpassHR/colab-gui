@@ -6,14 +6,18 @@ import {
   type IDockviewPanelProps,
 } from 'dockview';
 import {
+  Copy,
   HardDrive,
+  Minus,
   PanelTop,
   Settings,
+  Square,
   Terminal,
   X,
 } from 'lucide-react';
 import type { PanelKind } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
+import { getPlatformBridge } from './platform/bridge';
 import { loadSavedLayout, PANEL_META, PANEL_MIN_SIZE, saveLayout } from './layout/presets';
 import { AccountsPanel } from './panels/AccountsPanel';
 import { FileTreePanel } from './panels/FileTreePanel';
@@ -46,6 +50,9 @@ function Workbench() {
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [newSessionAccountId, setNewSessionAccountId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [maximized, setMaximized] = useState(false);
+  const isDesktop = getPlatformBridge().isDesktop;
+  const isMacDesktop = isDesktop && getPlatformBridge().platform === 'darwin';
   const panelsPopoverRef = useRef<HTMLDivElement>(null);
 
   const attachTerminalPanel = useCallback(
@@ -188,7 +195,9 @@ function Workbench() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-text-primary">
       {/* Top Workbench Bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border-subtle bg-[#151920] px-3">
+      <header
+        className={`app-drag flex h-11 shrink-0 select-none items-center justify-between gap-3 bg-[#151920] ${isMacDesktop ? 'pl-[84px] pr-3' : 'px-3'}`}
+      >
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-accent text-[#111419]">
@@ -209,7 +218,7 @@ function Workbench() {
           </div>
 
           {activeAccount && activeSession && (
-            <div className="hidden items-center gap-2 rounded-md border border-border-subtle bg-panel px-2.5 py-1 text-[11.5px] lg:flex">
+            <div className="hidden items-center gap-2 rounded-md bg-raised/80 px-2.5 py-1 text-[11.5px] lg:flex">
               <span className="h-1.5 w-1.5 rounded-full bg-teal-accent" />
               <span className="text-text-secondary">{activeAccount.email}</span>
               <span className="text-text-muted">/</span>
@@ -227,12 +236,12 @@ function Workbench() {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="app-no-drag flex shrink-0 items-center gap-1.5">
           {activeAccount && activeSession && (
             <button
               type="button"
               onClick={() => startDriveMount(activeAccount.id, activeSession.name)}
-              className="hidden h-7 items-center gap-1.5 rounded-md border border-teal-accent/40 bg-teal-soft px-2.5 text-xs font-medium text-teal-accent transition-colors hover:bg-teal-accent/25 sm:inline-flex"
+              className="hidden h-7 items-center gap-1.5 rounded-md bg-teal-soft px-2.5 text-xs font-medium text-teal-accent transition-colors hover:bg-teal-accent/25 sm:inline-flex"
             >
               <HardDrive className="h-3.5 w-3.5" />
               挂载 Drive
@@ -243,7 +252,7 @@ function Workbench() {
           <button
             type="button"
             popoverTarget="panels-restore-menu"
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border-subtle bg-panel px-2 text-xs text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+            className="inline-flex h-7 items-center gap-1 rounded-md bg-raised/70 px-2 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
           >
             <PanelTop className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">面板</span>
@@ -270,10 +279,45 @@ function Workbench() {
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="打开设置"
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-border-subtle bg-panel text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+            className="flex h-7 w-7 items-center justify-center rounded-md bg-raised/70 text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
+
+          {isDesktop && !isMacDesktop && (
+            <div className="ml-1 flex items-center gap-0.5 pl-1.5">
+              <button
+                type="button"
+                onClick={() => void getPlatformBridge().minimizeWindow()}
+                aria-label="最小化窗口"
+                title="最小化"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const next = await getPlatformBridge().toggleMaximizeWindow();
+                  setMaximized(next);
+                }}
+                aria-label={maximized ? '还原窗口' : '最大化窗口'}
+                title={maximized ? '还原' : '最大化'}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+              >
+                {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void getPlatformBridge().closeWindow()}
+                aria-label="关闭窗口"
+                title="关闭"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-danger/20 hover:text-danger"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -302,14 +346,14 @@ function Workbench() {
           {toasts.map((t) => (
             <div
               key={t.id}
-              className={`pointer-events-auto flex items-start justify-between gap-2 rounded-lg border px-3 py-2.5 shadow-xl ${
+              className={`pointer-events-auto flex items-start justify-between gap-2 rounded-lg px-3 py-2.5 shadow-xl ${
                 t.tone === 'success'
-                  ? 'border-teal-accent/40 bg-[#182426]'
+                  ? 'bg-[#182426]'
                   : t.tone === 'error'
-                    ? 'border-danger/45 bg-[#291b1e]'
+                    ? 'bg-[#291b1e]'
                     : t.tone === 'warning'
-                      ? 'border-amber-accent/45 bg-[#272116]'
-                      : 'border-border-strong bg-raised'
+                      ? 'bg-[#272116]'
+                      : 'bg-raised'
               }`}
             >
               <div className="min-w-0">

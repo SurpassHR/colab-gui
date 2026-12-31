@@ -180,6 +180,26 @@ function registerIPC() {
       await shell.openExternal(rawUrl);
     }
   });
+
+  ipcMain.handle('colab:window-control', (evt, action: 'minimize' | 'toggle-maximize' | 'close') => {
+    const win = BrowserWindow.fromWebContents(evt.sender);
+    if (!win) return false;
+    if (action === 'minimize') {
+      win.minimize();
+      return false;
+    }
+    if (action === 'toggle-maximize') {
+      const wasMaximized = win.isMaximized();
+      if (wasMaximized) win.unmaximize();
+      else win.maximize();
+      return !wasMaximized;
+    }
+    if (action === 'close') {
+      win.close();
+      return false;
+    }
+    return false;
+  });
 }
 
 async function createMainWindow() {
@@ -188,6 +208,9 @@ async function createMainWindow() {
     height: 860,
     minWidth: 1310,
     minHeight: 640,
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 15 } }
+      : { frame: false }),
     backgroundColor: '#13161b',
     title: 'Colab GUI',
     webPreferences: {

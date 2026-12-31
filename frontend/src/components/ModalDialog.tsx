@@ -73,7 +73,7 @@ export function ModalDialog({
       {...({ closedby: 'any' } as Record<string, string>)}
       className={`colab-dialog ${widthClass ?? ''}`}
     >
-      <div className="flex items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
+      <div className="flex items-start justify-between gap-4 rounded-t-[10px] bg-[#151920] px-5 py-4">
         <div className="min-w-0">
           <h1 id={titleId} className="text-[15px] font-semibold text-text-primary leading-snug">
             {title}

@@ -8,6 +8,7 @@ export interface AuthWindowResult {
 
 export interface PlatformBridge {
   isDesktop: boolean;
+  platform: string;
   getBackendConfig: () => Promise<BackendConfig | null>;
   openAuthWindow: (opts: {
     accountId: string;
@@ -27,12 +28,16 @@ export interface PlatformBridge {
     cookies: BrowserCookie[] | string,
   ) => Promise<{ imported: number }>;
   openExternalUrl: (url: string) => Promise<void>;
+  minimizeWindow: () => Promise<void>;
+  toggleMaximizeWindow: () => Promise<boolean>;
+  closeWindow: () => Promise<void>;
 }
 
 declare global {
   interface Window {
     colabDesktop?: {
       isDesktop: boolean;
+      platform: string;
       getBackendConfig: () => Promise<BackendConfig>;
       openAuthWindow: (opts: {
         accountId: string;
@@ -52,12 +57,14 @@ declare global {
         cookies: BrowserCookie[],
       ) => Promise<{ imported: number }>;
       openExternalUrl: (url: string) => Promise<void>;
+      windowControl: (action: 'minimize' | 'toggle-maximize' | 'close') => Promise<boolean>;
     };
   }
 }
 
 const browserFallbackBridge: PlatformBridge = {
   isDesktop: false,
+  platform: 'web',
   async getBackendConfig() {
     if (typeof window === 'undefined') return null;
     const params = new URLSearchParams(window.location.search);
@@ -80,6 +87,11 @@ const browserFallbackBridge: PlatformBridge = {
   async openExternalUrl(url) {
     window.open(url, '_blank', 'noopener,noreferrer');
   },
+  async minimizeWindow() {},
+  async toggleMaximizeWindow() {
+    return false;
+  },
+  async closeWindow() {},
 };
 
 export function getPlatformBridge(): PlatformBridge {
@@ -87,6 +99,7 @@ export function getPlatformBridge(): PlatformBridge {
     const d = window.colabDesktop;
     return {
       isDesktop: true,
+      platform: d.platform,
       getBackendConfig: () => d.getBackendConfig(),
       openAuthWindow: (opts) => d.openAuthWindow(opts),
       openColabWeb: (accountId, url, browser, profileDirectory) =>
@@ -94,6 +107,13 @@ export function getPlatformBridge(): PlatformBridge {
       injectBrowserCookies: (accountId, cookies) =>
         Array.isArray(cookies) ? d.injectBrowserCookies(accountId, cookies) : Promise.resolve({ imported: 0 }),
       openExternalUrl: (url) => d.openExternalUrl(url),
+      minimizeWindow: async () => {
+        await d.windowControl('minimize');
+      },
+      toggleMaximizeWindow: () => d.windowControl('toggle-maximize'),
+      closeWindow: async () => {
+        await d.windowControl('close');
+      },
     };
   }
   return browserFallbackBridge;

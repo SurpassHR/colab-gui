@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('colabDesktop', {
   isDesktop: true,
+  platform: process.platform,
   getBackendConfig: () => ipcRenderer.invoke('colab:get-backend-config'),
   openAuthWindow: (opts: {
     accountId: string;
@@ -19,4 +20,6 @@ contextBridge.exposeInMainWorld('colabDesktop', {
   injectBrowserCookies: (accountId: string, cookies: unknown[]) =>
     ipcRenderer.invoke('colab:inject-browser-cookies', { accountId, cookies }),
   openExternalUrl: (url: string) => ipcRenderer.invoke('colab:open-external-url', url),
+  windowControl: (action: 'minimize' | 'toggle-maximize' | 'close') =>
+    ipcRenderer.invoke('colab:window-control', action),
 });

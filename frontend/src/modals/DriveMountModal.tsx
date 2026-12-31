@@ -33,7 +33,7 @@ export function DriveMountModal() {
     >
       <div className="space-y-4">
         {/* Bound native Chrome profile banner */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-raised/70 px-3 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-raised/70 px-3 py-2.5 text-xs">
           <div className="flex items-center gap-2">
             <Shield className="h-4 w-4 text-teal-accent" />
             <div>
@@ -51,7 +51,7 @@ export function DriveMountModal() {
             <button
               type="button"
               onClick={reopenAuth}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-canvas px-2.5 text-[11px] text-text-secondary transition-colors hover:border-amber-accent/60 hover:text-text-primary"
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-canvas px-2.5 text-[11px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
             >
               <ExternalLink className="h-3 w-3" />
               重新打开 Chrome 授权页
@@ -60,7 +60,7 @@ export function DriveMountModal() {
         </div>
 
         {/* Simulated PTY log output */}
-        <div className="workbench-scroll max-h-44 overflow-y-auto rounded-lg border border-border-subtle bg-[#101318] p-3 font-mono text-[11px] leading-relaxed text-text-secondary">
+        <div className="workbench-scroll max-h-44 overflow-y-auto rounded-lg bg-[#101318] p-3 font-mono text-[11px] leading-relaxed text-text-secondary">
           {mountJob.logs.map((line, idx) => (
             <div
               key={idx}
@@ -88,7 +88,7 @@ export function DriveMountModal() {
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
+        <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={closeDriveMountModal}

@@ -263,7 +263,7 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
                   setOpening(false);
                 });
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-teal-accent/45 bg-teal-soft px-3 text-xs font-medium text-teal-accent transition-colors hover:bg-teal-accent/25 disabled:cursor-wait disabled:opacity-60"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-teal-soft px-3 text-xs font-medium text-teal-accent transition-colors hover:bg-teal-accent/25 disabled:cursor-wait disabled:opacity-60"
             >
               <Terminal className="h-3.5 w-3.5" />
               {opening ? '正在建立 SSH 连接…' : `打开 SSH 终端 (${activeSession!.name})`}
@@ -290,7 +290,7 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
 
   return (
     <div className="flex h-full flex-col bg-[#101318]">
-      <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-panel/80 px-3 py-1.5 text-[11px]">
+      <div className="flex items-center justify-between gap-2 bg-[#151920] px-3 py-1.5 text-[11px]">
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${

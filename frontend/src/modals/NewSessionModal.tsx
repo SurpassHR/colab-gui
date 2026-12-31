@@ -53,7 +53,7 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
             <select
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
-              className="h-9 w-full rounded-md border border-border-strong bg-canvas px-2.5 text-xs text-text-primary focus:border-amber-accent focus:outline-none"
+              className="h-9 w-full rounded-md bg-canvas px-2.5 text-xs text-text-primary focus:bg-raised focus:outline-none"
             >
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -69,7 +69,7 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="train-a100"
-              className="h-9 w-full rounded-md border border-border-strong bg-canvas px-3 font-mono text-xs text-text-primary focus:border-amber-accent focus:outline-none"
+              className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
             />
           </div>
         </div>
@@ -84,10 +84,10 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
                   key={item.id}
                   type="button"
                   onClick={() => setAccelerator(item.id)}
-                  className={`rounded-md border px-2.5 py-2 text-left transition-colors ${
+                  className={`rounded-md px-2.5 py-2 text-left transition-colors ${
                     selected
-                      ? 'border-amber-accent bg-amber-soft text-text-primary'
-                      : 'border-border-subtle bg-canvas text-text-secondary hover:border-border-strong hover:text-text-primary'
+                      ? 'bg-amber-soft text-text-primary'
+                      : 'bg-canvas text-text-secondary hover:bg-hover hover:text-text-primary'
                   }`}
                 >
                   <div className="font-mono text-xs font-semibold">{item.label}</div>
@@ -98,7 +98,7 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
           </div>
         </div>
 
-        <label className="flex cursor-pointer items-center justify-between rounded-md border border-border-subtle bg-canvas/70 px-3 py-2.5 text-xs">
+        <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
           <div>
             <div className="font-medium text-text-primary">请求 High-RAM 高内存规格</div>
             <div className="text-[11px] text-text-muted">需要 Colab Pro / Pro+ 权益（L4 / TPU 忽略此项）</div>
@@ -111,7 +111,7 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
           />
         </label>
 
-        <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
+        <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={onClose}

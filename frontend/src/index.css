@@ -7,8 +7,6 @@
   --color-panel: #191d24;
   --color-raised: #212731;
   --color-hover: #28303d;
-  --color-border-subtle: #2b3340;
-  --color-border-strong: #3a4556;
   --color-amber-accent: #f59e0b;
   --color-amber-soft: #f59e0b22;
   --color-teal-accent: #2dd4bf;
@@ -77,7 +75,7 @@ dialog.colab-dialog {
   display: none;
   margin: auto;
   padding: 0;
-  border: 1px solid #323c4c;
+  border: none;
   border-radius: 10px;
   background: #191d24;
   color: #e6edf3;
@@ -105,7 +103,7 @@ dialog.colab-dialog::backdrop {
 [popover].colab-popover {
   margin: 0;
   padding: 4px;
-  border: 1px solid #344052;
+  border: none;
   border-radius: 8px;
   background: #1e242e;
   color: #e6edf3;
@@ -135,7 +133,7 @@ dialog.colab-dialog::backdrop {
   --dv-tabs-and-actions-container-font-size: 12px;
   --dv-tabs-and-actions-container-height: 34px;
   --dv-drag-over-background-color: rgba(245, 158, 11, 0.14);
-  --dv-drag-over-border-color: #f59e0b;
+  --dv-drag-over-border-color: transparent;
   --dv-tabs-container-scrollbar-color: #3a4556;
   --dv-icon-hover-background-color: #28303d;
   --dv-floating-box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
@@ -150,8 +148,8 @@ dialog.colab-dialog::backdrop {
   --dv-activegroup-hiddenpanel-tab-color: #8b97a8;
   --dv-inactivegroup-visiblepanel-tab-color: #c9d4e2;
   --dv-inactivegroup-hiddenpanel-tab-color: #6d798b;
-  --dv-separator-border: #2b3340;
-  --dv-paneview-header-border-color: #2b3340;
+  --dv-separator-border: transparent;
+  --dv-paneview-header-border-color: transparent;
   --dv-tab-border-bottom-color: transparent;
   --dv-sash-color: transparent;
   --dv-active-sash-color: #f59e0b;
@@ -160,7 +158,6 @@ dialog.colab-dialog::backdrop {
 }
 
 .colab-dockview .dv-tab {
-  border-right: 1px solid #232a35;
   padding-inline: 10px;
 }
 
@@ -169,11 +166,11 @@ dialog.colab-dialog::backdrop {
 }
 
 .colab-dockview .dv-tabs-and-actions-container {
-  border-bottom: 1px solid #2b3340;
+  border-bottom: none;
 }
 
 .colab-dockview .dv-groupview {
-  border: 1px solid #262e3a;
+  border: none;
 }
 
 .colab-dockview .dv-content-container {
@@ -194,4 +191,12 @@ dialog.colab-dialog::backdrop {
 .xterm .xterm-viewport {
   scrollbar-width: thin;
   scrollbar-color: #3e4a5c #101318;
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
 }

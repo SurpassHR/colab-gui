@@ -33,7 +33,7 @@ export function PortsPanel() {
       {/* Manual forward bar */}
       <form
         onSubmit={handleAdd}
-        className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-3 py-2"
+        className="flex flex-wrap items-center gap-1.5 bg-[#151920] px-3 py-2"
       >
         <input
           type="number"
@@ -43,7 +43,7 @@ export function PortsPanel() {
           onChange={(e) => setRemoteInput(e.target.value)}
           placeholder="远端端口"
           aria-label="远端端口"
-          className="h-7 min-w-[82px] flex-1 max-w-[116px] rounded-md border border-border-subtle bg-canvas px-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-amber-accent focus:outline-none"
+          className="h-7 min-w-[82px] flex-1 max-w-[116px] rounded-md bg-canvas px-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:bg-raised focus:outline-none"
         />
         <input
           type="number"
@@ -53,19 +53,19 @@ export function PortsPanel() {
           onChange={(e) => setLocalInput(e.target.value)}
           placeholder="本地端口"
           aria-label="本地端口"
-          className="h-7 min-w-[82px] flex-1 max-w-[116px] rounded-md border border-border-subtle bg-canvas px-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:border-amber-accent focus:outline-none"
+          className="h-7 min-w-[82px] flex-1 max-w-[116px] rounded-md bg-canvas px-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:bg-raised focus:outline-none"
         />
         <select
           value={bindAddr}
           onChange={(e) => setBindAddr(e.target.value as '127.0.0.1' | '0.0.0.0')}
-          className="h-7 rounded-md border border-border-subtle bg-canvas px-1.5 font-mono text-xs text-text-secondary focus:border-amber-accent focus:outline-none"
+          className="h-7 rounded-md bg-canvas px-1.5 font-mono text-xs text-text-secondary focus:bg-raised focus:outline-none"
         >
           <option value="127.0.0.1">127.0.0.1</option>
           <option value="0.0.0.0">0.0.0.0</option>
         </select>
         <button
           type="submit"
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-accent/40 bg-amber-soft px-2.5 text-xs font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"
+          className="inline-flex h-7 items-center gap-1 rounded-md bg-amber-soft px-2.5 text-xs font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"
         >
           <Plus className="h-3.5 w-3.5" />
           转发端口
@@ -80,7 +80,7 @@ export function PortsPanel() {
             <span className="text-[11px] text-text-muted">复用单 SSH 连接动态透传</span>
           </div>
           {forwards.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border-subtle px-3 py-4 text-center text-xs text-text-muted">
+            <div className="rounded-md bg-raised/50 px-3 py-4 text-center text-xs text-text-muted">
               暂无活动转发，可点击下方自动发现的端口一键转发
             </div>
           ) : (
@@ -90,7 +90,7 @@ export function PortsPanel() {
                 return (
                   <div
                     key={rule.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-subtle bg-raised/70 px-2.5 py-2"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-raised px-2.5 py-2"
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-teal-accent" />
@@ -110,7 +110,7 @@ export function PortsPanel() {
                         type="button"
                         onClick={() => togglePortBind(rule.id)}
                         title="切换绑定地址 127.0.0.1 / 0.0.0.0"
-                        className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-text-secondary hover:border-border-strong hover:text-text-primary"
+                        className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-text-secondary hover:bg-hover hover:text-text-primary"
                       >
                         {rule.bindAddress}
                       </button>
@@ -166,7 +166,7 @@ export function PortsPanel() {
                 return (
                   <div
                     key={dp.port}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border-subtle/70 bg-canvas/70 px-2.5 py-1.5"
+                    className="flex items-center justify-between gap-2 rounded-md bg-canvas/80 px-2.5 py-1.5"
                   >
                     <div className="flex items-center gap-2 text-xs">
                       <span className="font-mono font-medium text-text-primary tabular-nums">{dp.port}</span>
@@ -180,7 +180,7 @@ export function PortsPanel() {
                       <button
                         type="button"
                         onClick={() => void forwardPort(dp.port, undefined, '127.0.0.1', dp.process)}
-                        className="rounded border border-border-strong bg-raised px-2 py-0.5 text-[11px] font-medium text-text-primary transition-colors hover:border-amber-accent/60 hover:text-amber-accent"
+                        className="rounded bg-raised px-2 py-0.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-hover hover:text-amber-accent"
                       >
                         一键转发
                       </button>

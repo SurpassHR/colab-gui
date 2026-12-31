@@ -36,7 +36,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             value={proxyUrl}
             onChange={(e) => setProxyUrl(e.target.value)}
             placeholder="http://127.0.0.1:7890"
-            className="h-9 w-full rounded-md border border-border-strong bg-canvas px-3 font-mono text-xs text-text-primary focus:border-amber-accent focus:outline-none"
+            className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
           />
         </div>
 
@@ -47,7 +47,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               type="text"
               value={colabBinaryPath}
               onChange={(e) => setColabBinaryPath(e.target.value)}
-              className="h-9 w-full rounded-md border border-border-strong bg-canvas px-3 font-mono text-xs text-text-primary focus:border-amber-accent focus:outline-none"
+              className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
             />
           </div>
           <div className="space-y-1.5">
@@ -56,7 +56,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               type="text"
               value={defaultMountPath}
               onChange={(e) => setDefaultMountPath(e.target.value)}
-              className="h-9 w-full rounded-md border border-border-strong bg-canvas px-3 font-mono text-xs text-text-primary focus:border-amber-accent focus:outline-none"
+              className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
             />
           </div>
         </div>
@@ -66,14 +66,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           <select
             value={authBrowserMode}
             onChange={(e) => setAuthBrowserMode(e.target.value as 'electron' | 'chrome')}
-            className="h-9 w-full rounded-md border border-border-strong bg-canvas px-2.5 text-xs text-text-primary focus:border-amber-accent focus:outline-none"
+            className="h-9 w-full rounded-md bg-canvas px-2.5 text-xs text-text-primary focus:bg-raised focus:outline-none"
           >
             <option value="electron">Electron 内置隔离分区（默认，清理 Electron UA）</option>
             <option value="chrome">独立外部 Chrome / Chromium 配置目录（遇风控或 Passkey 时回退）</option>
           </select>
         </div>
 
-        <label className="flex cursor-pointer items-center justify-between rounded-md border border-border-subtle bg-canvas/70 px-3 py-2.5 text-xs">
+        <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
           <div>
             <div className="font-medium text-text-primary">自动转发新发现的远端端口</div>
             <div className="text-[11px] text-text-muted">默认关闭；开启后检测到新监听端口时自动映射至 127.0.0.1</div>
@@ -86,7 +86,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           />
         </label>
 
-        <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
+        <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={onClose}

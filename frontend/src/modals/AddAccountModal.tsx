@@ -132,7 +132,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
       onClose={handleClose}
     >
       <div className="space-y-4">
-        <div className="rounded-lg border border-border-subtle bg-canvas/70 p-3.5">
+        <div className="rounded-lg bg-canvas/70 p-3.5">
           <div className="flex items-center gap-2 text-xs font-medium text-text-primary">
             <Globe className="h-4 w-4 text-amber-accent" />
             <span>选择用于授权与挂载 Drive 的 Chrome 配置</span>
@@ -148,7 +148,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
                 setSelectedProfileId(e.target.value);
                 setAuthError(null);
               }}
-              className="h-9 w-full rounded-md border border-border-strong bg-panel px-2.5 text-xs text-text-primary focus:border-amber-accent focus:outline-none"
+              className="h-9 w-full rounded-md bg-panel px-2.5 text-xs text-text-primary focus:bg-raised focus:outline-none"
             >
               {chromiumProfiles.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -163,7 +163,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
         </div>
 
         {isLiveMode && draftId ? (
-          <div className="space-y-2.5 rounded-lg border border-teal-accent/35 bg-teal-soft/40 p-3.5">
+          <div className="space-y-2.5 rounded-lg bg-teal-soft/40 p-3.5">
             <div className="flex items-center justify-between gap-2 text-xs font-medium text-teal-accent">
               <span className="inline-flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -192,7 +192,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
               }}
               placeholder="4/0A..."
               autoFocus
-              className="h-9 w-full rounded-md border border-border-strong bg-canvas px-3 font-mono text-xs text-text-primary focus:border-amber-accent focus:outline-none"
+              className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
             />
           </div>
         ) : !isLiveMode ? (
@@ -204,12 +204,12 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
               type="email"
               value={emailInput}
               onChange={(e) => setEmailInput(e.target.value)}
-              className="h-9 w-full rounded-md border border-border-strong bg-canvas px-3 text-xs text-text-primary focus:border-amber-accent focus:outline-none"
+              className="h-9 w-full rounded-md bg-canvas px-3 text-xs text-text-primary focus:bg-raised focus:outline-none"
             />
           </div>
         ) : null}
 
-        <div className="flex items-start gap-2 rounded-md border border-border-subtle bg-raised/50 px-3 py-2 text-[11.5px] text-text-secondary">
+        <div className="flex items-start gap-2 rounded-md bg-raised/50 px-3 py-2 text-[11.5px] text-text-secondary">
           <Shield className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-accent" />
           <span>
             授权凭证以独立 <code className="font-mono text-text-primary">0600</code> 权限的{' '}
@@ -224,7 +224,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
+        <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={handleClose}

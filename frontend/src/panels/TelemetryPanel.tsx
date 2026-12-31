@@ -38,7 +38,7 @@ export function TelemetryPanel() {
     <div className="workbench-scroll @container h-full overflow-y-auto bg-panel p-3">
       <div className="grid grid-cols-1 gap-3 @[500px]:grid-cols-2 @[720px]:grid-cols-3">
         {/* VM Hardware */}
-        <section className="space-y-2.5 rounded-lg border border-border-subtle bg-raised/60 p-3">
+        <section className="space-y-2.5 rounded-lg bg-raised/70 p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-text-primary">
               <Cpu className="h-3.5 w-3.5 text-amber-accent" />
@@ -78,7 +78,7 @@ export function TelemetryPanel() {
         </section>
 
         {/* Compute Units */}
-        <section className="flex flex-col justify-between gap-2 rounded-lg border border-border-subtle bg-raised/60 p-3">
+        <section className="flex flex-col justify-between gap-2 rounded-lg bg-raised/70 p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-text-primary">
               <Zap className="h-3.5 w-3.5 text-amber-accent" />
@@ -92,7 +92,7 @@ export function TelemetryPanel() {
             </span>
             <span className="text-xs text-text-secondary">CU 剩余</span>
           </div>
-          <div className="grid grid-cols-2 gap-2 border-t border-border-subtle/70 pt-2 text-[11.5px]">
+          <div className="grid grid-cols-2 gap-2 pt-1.5 text-[11.5px]">
             <div>
               <div className="text-text-muted">消耗速率</div>
               <div className="mt-0.5 font-mono font-medium tabular-nums text-text-primary">
@@ -109,7 +109,7 @@ export function TelemetryPanel() {
         </section>
 
         {/* Local Network */}
-        <section className="flex flex-col justify-between gap-2 rounded-lg border border-border-subtle bg-raised/60 p-3">
+        <section className="flex flex-col justify-between gap-2 rounded-lg bg-raised/70 p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-text-primary">
               <Wifi className="h-3.5 w-3.5 text-teal-accent" />
@@ -141,7 +141,7 @@ export function TelemetryPanel() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 border-t border-border-subtle/70 pt-2 text-[11px]">
+          <div className="flex items-center justify-between gap-2 pt-1.5 text-[11px]">
             <span className="inline-flex items-center gap-1 text-text-secondary">
               <ShieldCheck className="h-3.5 w-3.5 text-teal-accent" />
               {telemetry.proxyActive ? `代理已启用 (${settings.proxyUrl})` : '直连 Colab 服务'}

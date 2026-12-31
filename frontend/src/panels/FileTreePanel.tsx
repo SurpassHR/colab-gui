@@ -39,6 +39,7 @@ export function FileTreePanel() {
     pushToast,
   } = useDemo();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['/content', '/content/drive', '/content/drive/MyDrive', '/content/workspace']));
+  const loadingDirsRef = useRef<Set<string>>(new Set());
   const [dragTarget, setDragTarget] = useState<string | null>(null);
   const [menuEntry, setMenuEntry] = useState<FileEntry | null>(null);
 
@@ -69,6 +70,27 @@ export function FileTreePanel() {
       void loadDir(dirPath);
     }
   };
+
+  useEffect(() => {
+    if (!isLiveMode) return;
+    const sessionKey = `${activeAccount?.id ?? ''}::${activeSession?.name ?? ''}`;
+    const dirsToLoad: string[] = [];
+    const walk = (entries: FileEntry[]) => {
+      for (const entry of entries) {
+        if (entry.type !== 'directory' || !expanded.has(entry.path)) continue;
+        if (entry.children === undefined && !loadingDirsRef.current.has(`${sessionKey}::${entry.path}`)) {
+          dirsToLoad.push(entry.path);
+        }
+        if (entry.children) walk(entry.children);
+      }
+    };
+    walk(fileTree);
+    for (const dir of dirsToLoad) {
+      const key = `${sessionKey}::${dir}`;
+      loadingDirsRef.current.add(key);
+      void loadDir(dir).finally(() => loadingDirsRef.current.delete(key));
+    }
+  }, [activeAccount?.id, activeSession?.name, expanded, fileTree, isLiveMode, loadDir]);
 
   const openMenuAt = (entry: FileEntry, clientX: number, clientY: number) => {
     setMenuEntry(entry);
@@ -194,7 +216,7 @@ export function FileTreePanel() {
           style={{ paddingLeft: `${depth * 14 + 8}px` }}
           className={`group flex cursor-pointer items-center gap-1.5 rounded-md py-1 pr-1 text-xs transition-colors ${
             isDropHere
-              ? 'bg-amber-soft ring-1 ring-amber-accent text-text-primary'
+              ? 'bg-amber-soft text-text-primary'
               : 'text-text-primary hover:bg-hover/70'
           }`}
         >
@@ -244,7 +266,7 @@ export function FileTreePanel() {
   return (
     <div
       className={`flex h-full flex-col bg-panel transition-colors ${
-        dragTarget === '/content' ? 'ring-1 ring-inset ring-amber-accent' : ''
+        dragTarget === '/content' ? 'bg-amber-soft/30' : ''
       }`}
       onDragOver={(e) => {
         e.preventDefault();
@@ -255,7 +277,7 @@ export function FileTreePanel() {
       }}
       onDrop={(e) => handleDropOnDir(e, '/content')}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
+      <div className="flex items-center justify-between gap-2 bg-[#151920] px-3 py-2">
         <span className="truncate font-mono text-xs text-text-secondary">/content</span>
         <div className="flex shrink-0 items-center gap-1">
           {isLiveMode ? (
@@ -302,7 +324,7 @@ export function FileTreePanel() {
 
       {/* Upload progress bars */}
       {uploads.length > 0 && (
-        <div className="space-y-1.5 border-b border-border-subtle bg-raised/60 px-3 py-2">
+        <div className="space-y-1.5 bg-raised/60 px-3 py-2">
           {uploads.map((u) => (
             <div key={u.id} className="space-y-1">
               <div className="flex items-center justify-between text-[11px]">
@@ -329,7 +351,7 @@ export function FileTreePanel() {
         )}
       </div>
 
-      <div className="border-t border-dashed border-border-subtle px-3 py-2 text-center text-[11px] text-text-muted">
+      <div className="bg-[#151920] px-3 py-2 text-center text-[11px] text-text-muted">
         拖入本地文件上传 · 右键或点 ⋯ 下载
       </div>
 
@@ -367,7 +389,7 @@ export function FileTreePanel() {
         </button>
         {menuEntry && !menuEntry.isDriveRoot && (
           <>
-            <div className="my-0.5 h-px bg-border-subtle" />
+            <div className="my-1" />
             <button
               type="button"
               onClick={() => {

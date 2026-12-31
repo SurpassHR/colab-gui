@@ -56,7 +56,7 @@ export function AccountsPanel({
 
   return (
     <div className="flex h-full flex-col bg-panel text-text-primary">
-      <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
+      <div className="flex items-center justify-between gap-2 bg-[#151920] px-3 py-2">
         <span className="text-xs font-medium text-text-secondary">
           {accounts.length} 个 Google 账号
         </span>
@@ -72,7 +72,7 @@ export function AccountsPanel({
           <button
             type="button"
             onClick={onOpenAddAccount}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-amber-accent/40 bg-amber-soft px-2 text-xs font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"
+            className="inline-flex h-7 items-center gap-1 rounded-md bg-amber-soft px-2 text-xs font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"
           >
             <UserPlus className="h-3.5 w-3.5" />
             添加账号
@@ -91,10 +91,10 @@ export function AccountsPanel({
           return (
             <section
               key={acct.id}
-              className="rounded-lg border border-border-subtle bg-raised/70 overflow-hidden"
+              className="rounded-lg bg-raised overflow-hidden"
             >
               {/* Account header + Compute Units */}
-              <div className="border-b border-border-subtle/80 px-3 py-2.5">
+              <div className="px-3 py-2.5">
                 <div className="flex items-center gap-2.5">
                   <div
                     className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-[#0e1116]"
@@ -151,10 +151,10 @@ export function AccountsPanel({
                       <div
                         key={session.name}
                         onClick={() => selectSession(acct.id, session.name)}
-                        className={`cursor-pointer rounded-md border px-2.5 py-2 transition-colors ${
+                        className={`cursor-pointer rounded-md px-2.5 py-2 transition-colors ${
                           isActive
-                            ? 'border-amber-accent/55 bg-[#262d38]'
-                            : 'border-transparent bg-panel/70 hover:border-border-strong hover:bg-hover/60'
+                            ? 'bg-[#2a3442]'
+                            : 'bg-panel/70 hover:bg-hover/60'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
@@ -197,7 +197,7 @@ export function AccountsPanel({
                         </div>
 
                         <div
-                          className="mt-2 flex flex-wrap items-center gap-1 border-t border-border-subtle/60 pt-1.5"
+                          className="mt-2 flex flex-wrap items-center gap-1 pt-1.5"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
@@ -261,7 +261,7 @@ export function AccountsPanel({
                 <button
                   type="button"
                   onClick={() => onOpenNewSession(acct.id)}
-                  className="flex h-7 w-full items-center justify-center gap-1 rounded-md border border-dashed border-border-strong text-[11px] text-text-secondary transition-colors hover:border-amber-accent/60 hover:bg-amber-soft/50 hover:text-amber-accent"
+                  className="flex h-7 w-full items-center justify-center gap-1 rounded-md bg-canvas/60 text-[11px] text-text-secondary transition-colors hover:bg-amber-soft/50 hover:text-amber-accent"
                 >
                   <Plus className="h-3 w-3" />
                   新建会话
