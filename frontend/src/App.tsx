@@ -6,18 +6,15 @@ import {
   type IDockviewPanelProps,
 } from 'dockview';
 import {
-  Columns3,
   HardDrive,
-  LayoutGrid,
-  Minimize2,
   PanelTop,
   Settings,
   Terminal,
   X,
 } from 'lucide-react';
-import type { LayoutPreset, PanelKind } from './api/types';
+import type { PanelKind } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
-import { applyPreset, loadSavedLayout, PANEL_META, saveLayout } from './layout/presets';
+import { loadSavedLayout, PANEL_META, PANEL_MIN_SIZE, saveLayout } from './layout/presets';
 import { AccountsPanel } from './panels/AccountsPanel';
 import { FileTreePanel } from './panels/FileTreePanel';
 import { PortsPanel } from './panels/PortsPanel';
@@ -46,7 +43,6 @@ function Workbench() {
   const terminalsRef = useRef(terminals);
   terminalsRef.current = terminals;
   const openingSessionsRef = useRef<Set<string>>(new Set());
-  const [activePreset, setActivePreset] = useState<LayoutPreset>('ide');
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [newSessionAccountId, setNewSessionAccountId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -67,6 +63,7 @@ function Workbench() {
         title: `${sessionName} · bash`,
         params: { terminalId: termId },
         position: existingTerm ? { referencePanel: existingTerm, direction: 'within' } : undefined,
+        ...PANEL_MIN_SIZE.terminal,
       });
       panel.api.setActive();
 
@@ -139,22 +136,15 @@ function Workbench() {
       id: meta.id,
       component: kind,
       title: meta.title,
+      ...PANEL_MIN_SIZE[kind],
     });
     panel.api.setActive();
     panelsPopoverRef.current?.hidePopover?.();
   }, [activeAccount, activeSession, openTerminalPanel]);
 
-  const handleSwitchPreset = useCallback((preset: LayoutPreset) => {
-    const api = apiRef.current;
-    if (!api) return;
-    applyPreset(api, preset);
-    saveLayout(api);
-    setActivePreset(preset);
-  }, []);
-
   const handleReady = useCallback((event: DockviewReadyEvent) => {
     apiRef.current = event.api;
-    loadSavedLayout(event.api, window.localStorage, 'ide');
+    loadSavedLayout(event.api, window.localStorage);
 
     event.api.onDidLayoutChange(() => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -194,12 +184,6 @@ function Workbench() {
     }),
     [stableOpenTerminal],
   );
-
-  const presets: Array<{ id: LayoutPreset; label: string; icon: typeof LayoutGrid }> = [
-    { id: 'ide', label: 'IDE 双栏', icon: LayoutGrid },
-    { id: 'workbench', label: '工作台三栏', icon: Columns3 },
-    { id: 'compact', label: '紧凑平铺', icon: Minimize2 },
-  ];
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-text-primary">
@@ -254,29 +238,6 @@ function Workbench() {
               挂载 Drive
             </button>
           )}
-
-          {/* Layout preset switcher */}
-          <div className="flex items-center rounded-md border border-border-subtle bg-canvas p-0.5">
-            {presets.map((p) => {
-              const Icon = p.icon;
-              const active = activePreset === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handleSwitchPreset(p.id)}
-                  className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium transition-colors ${
-                    active
-                      ? 'bg-raised text-amber-accent'
-                      : 'text-text-secondary hover:text-text-primary'
-                  }`}
-                >
-                  <Icon className="h-3 w-3" />
-                  <span className="hidden md:inline">{p.label}</span>
-                </button>
-              );
-            })}
-          </div>
 
           {/* Restore / open panels menu */}
           <button

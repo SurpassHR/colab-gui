@@ -3,18 +3,35 @@ import type { DockviewApi } from 'dockview';
 import { applyPreset, LAYOUT_STORAGE_KEY, loadSavedLayout } from './presets';
 
 function makeFakeApi() {
-  const panels: Array<{ id: string; component: string }> = [];
+  const panels: Array<{
+    id: string;
+    component: string;
+    minimumWidth?: number;
+    minimumHeight?: number;
+  }> = [];
   const api = {
     panels,
     clear: vi.fn(() => {
       panels.length = 0;
     }),
-    addPanel: vi.fn((opts: { id: string; component: string }) => {
-      panels.push({ id: opts.id, component: opts.component });
-      return {
-        api: { setActive: vi.fn() },
-      };
-    }),
+    addPanel: vi.fn(
+      (opts: {
+        id: string;
+        component: string;
+        minimumWidth?: number;
+        minimumHeight?: number;
+      }) => {
+        panels.push({
+          id: opts.id,
+          component: opts.component,
+          minimumWidth: opts.minimumWidth,
+          minimumHeight: opts.minimumHeight,
+        });
+        return {
+          api: { setActive: vi.fn(), setConstraints: vi.fn() },
+        };
+      },
+    ),
     fromJSON: vi.fn(() => {
       throw new Error('corrupt schema');
     }),
@@ -36,7 +53,7 @@ describe('Dockview presets', () => {
       length: map.size,
     } as Storage;
 
-    const restored = loadSavedLayout(api, storage, 'ide');
+    const restored = loadSavedLayout(api, storage);
     expect(restored).toBe(false);
     expect(panels.map((p) => p.component).sort()).toEqual([
       'accounts',
@@ -47,17 +64,19 @@ describe('Dockview presets', () => {
     ]);
   });
 
-  test('applyPreset registers all 5 panel types for ide, workbench, and compact', () => {
-    for (const preset of ['ide', 'workbench', 'compact'] as const) {
-      const { api, panels } = makeFakeApi();
-      applyPreset(api, preset);
-      expect(panels.map((p) => p.component).sort()).toEqual([
-        'accounts',
-        'files',
-        'ports',
-        'telemetry',
-        'terminal',
-      ]);
+  test('applyPreset registers all 5 panel types with minimum size constraints', () => {
+    const { api, panels } = makeFakeApi();
+    applyPreset(api);
+    expect(panels.map((p) => p.component).sort()).toEqual([
+      'accounts',
+      'files',
+      'ports',
+      'telemetry',
+      'terminal',
+    ]);
+    for (const panel of panels) {
+      expect(panel.minimumWidth).toBeGreaterThan(0);
+      expect(panel.minimumHeight).toBeGreaterThan(0);
     }
   });
 });

@@ -186,8 +186,8 @@ async function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 860,
-    minWidth: 900,
-    minHeight: 560,
+    minWidth: 1310,
+    minHeight: 640,
     backgroundColor: '#13161b',
     title: 'Colab GUI',
     webPreferences: {

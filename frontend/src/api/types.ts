@@ -1,7 +1,5 @@
 export type Accelerator = 'CPU' | 'T4' | 'L4' | 'G4' | 'A100' | 'H100' | 'V5E1' | 'V6E1';
 
-export type LayoutPreset = 'ide' | 'workbench' | 'compact';
-
 export type PanelKind = 'accounts' | 'terminal' | 'files' | 'ports' | 'telemetry';
 
 export interface UsageInfo {

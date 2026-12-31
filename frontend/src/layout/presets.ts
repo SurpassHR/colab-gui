@@ -1,7 +1,7 @@
 import type { DockviewApi, SerializedDockview } from 'dockview';
-import type { LayoutPreset, PanelKind } from '../api/types';
+import type { PanelKind } from '../api/types';
 
-export const LAYOUT_STORAGE_KEY = 'colab-gui:demo-layout:v1';
+export const LAYOUT_STORAGE_KEY = 'colab-gui:demo-layout:v3';
 
 export const PANEL_META: Record<PanelKind, { id: string; title: string; label: string }> = {
   accounts: { id: 'panel-accounts', title: '账号与会话', label: '账号与会话' },
@@ -11,122 +11,57 @@ export const PANEL_META: Record<PanelKind, { id: string; title: string; label: s
   ports: { id: 'panel-ports', title: '端口转发', label: '端口转发' },
 };
 
-export function applyPreset(api: DockviewApi, preset: LayoutPreset): void {
+export const PANEL_MIN_SIZE: Record<PanelKind, { minimumWidth: number; minimumHeight: number }> = {
+  accounts: { minimumWidth: 300, minimumHeight: 260 },
+  files: { minimumWidth: 210, minimumHeight: 200 },
+  terminal: { minimumWidth: 360, minimumHeight: 240 },
+  telemetry: { minimumWidth: 760, minimumHeight: 250 },
+  ports: { minimumWidth: 420, minimumHeight: 240 },
+};
+
+export function applyPreset(api: DockviewApi): void {
   api.clear();
 
-  if (preset === 'ide') {
-    const accounts = api.addPanel({
-      id: PANEL_META.accounts.id,
-      component: 'accounts',
-      title: PANEL_META.accounts.title,
-      initialWidth: 252,
-    });
-    const files = api.addPanel({
-      id: PANEL_META.files.id,
-      component: 'files',
-      title: PANEL_META.files.title,
-      position: { referencePanel: accounts, direction: 'right' },
-      initialWidth: 224,
-    });
-    const terminal = api.addPanel({
-      id: PANEL_META.terminal.id,
-      component: 'terminal',
-      title: 'train-a100 · bash',
-      params: { terminalId: 'term-1' },
-      position: { referencePanel: files, direction: 'right' },
-    });
-    const telemetry = api.addPanel({
-      id: PANEL_META.telemetry.id,
-      component: 'telemetry',
-      title: PANEL_META.telemetry.title,
-      position: { referencePanel: terminal, direction: 'below' },
-      initialHeight: 228,
-    });
-    api.addPanel({
-      id: PANEL_META.ports.id,
-      component: 'ports',
-      title: PANEL_META.ports.title,
-      position: { referencePanel: telemetry, direction: 'within' },
-    });
-    terminal.api.setActive();
-    telemetry.api.setActive();
-    return;
-  }
-
-  if (preset === 'workbench') {
-    const accounts = api.addPanel({
-      id: PANEL_META.accounts.id,
-      component: 'accounts',
-      title: PANEL_META.accounts.title,
-      initialWidth: 275,
-    });
-    api.addPanel({
-      id: PANEL_META.telemetry.id,
-      component: 'telemetry',
-      title: PANEL_META.telemetry.title,
-      position: { referencePanel: accounts, direction: 'below' },
-      initialHeight: 245,
-    });
-    const terminal = api.addPanel({
-      id: PANEL_META.terminal.id,
-      component: 'terminal',
-      title: 'train-a100 · bash',
-      params: { terminalId: 'term-1' },
-      position: { referencePanel: accounts, direction: 'right' },
-    });
-    api.addPanel({
-      id: PANEL_META.ports.id,
-      component: 'ports',
-      title: PANEL_META.ports.title,
-      position: { referencePanel: terminal, direction: 'below' },
-      initialHeight: 210,
-    });
-    api.addPanel({
-      id: PANEL_META.files.id,
-      component: 'files',
-      title: PANEL_META.files.title,
-      position: { referencePanel: terminal, direction: 'right' },
-      initialWidth: 265,
-    });
-    terminal.api.setActive();
-    return;
-  }
-
-  // compact preset: tuned for laptops & Niri half-screen tiling
+  const accounts = api.addPanel({
+    id: PANEL_META.accounts.id,
+    component: 'accounts',
+    title: PANEL_META.accounts.title,
+    initialWidth: 300,
+    ...PANEL_MIN_SIZE.accounts,
+  });
   const files = api.addPanel({
     id: PANEL_META.files.id,
     component: 'files',
     title: PANEL_META.files.title,
-    initialWidth: 235,
-  });
-  const telemetry = api.addPanel({
-    id: PANEL_META.telemetry.id,
-    component: 'telemetry',
-    title: PANEL_META.telemetry.title,
-    position: { referencePanel: files, direction: 'right' },
-    initialHeight: 165,
+    position: { referencePanel: accounts, direction: 'right' },
+    initialWidth: 224,
+    ...PANEL_MIN_SIZE.files,
   });
   const terminal = api.addPanel({
     id: PANEL_META.terminal.id,
     component: 'terminal',
     title: 'train-a100 · bash',
     params: { terminalId: 'term-1' },
-    position: { referencePanel: telemetry, direction: 'below' },
+    position: { referencePanel: files, direction: 'right' },
+    ...PANEL_MIN_SIZE.terminal,
+  });
+  const telemetry = api.addPanel({
+    id: PANEL_META.telemetry.id,
+    component: 'telemetry',
+    title: PANEL_META.telemetry.title,
+    position: { referencePanel: terminal, direction: 'below' },
+    initialHeight: 228,
+    ...PANEL_MIN_SIZE.telemetry,
   });
   api.addPanel({
     id: PANEL_META.ports.id,
     component: 'ports',
     title: PANEL_META.ports.title,
-    position: { referencePanel: terminal, direction: 'within' },
+    position: { referencePanel: telemetry, direction: 'within' },
+    ...PANEL_MIN_SIZE.ports,
   });
-  api.addPanel({
-    id: PANEL_META.accounts.id,
-    component: 'accounts',
-    title: PANEL_META.accounts.title,
-    position: { referencePanel: files, direction: 'within' },
-  });
-  files.api.setActive();
   terminal.api.setActive();
+  telemetry.api.setActive();
 }
 
 export function saveLayout(api: DockviewApi, storage: Storage = window.localStorage): void {
@@ -141,18 +76,17 @@ export function saveLayout(api: DockviewApi, storage: Storage = window.localStor
 export function loadSavedLayout(
   api: DockviewApi,
   storage: Storage = window.localStorage,
-  fallbackPreset: LayoutPreset = 'ide',
 ): boolean {
   try {
     const raw = storage.getItem(LAYOUT_STORAGE_KEY);
     if (!raw) {
-      applyPreset(api, fallbackPreset);
+      applyPreset(api);
       return false;
     }
     const parsed = JSON.parse(raw) as SerializedDockview;
     api.fromJSON(parsed);
     if (api.panels.length === 0) {
-      applyPreset(api, fallbackPreset);
+      applyPreset(api);
       return false;
     }
     return true;
@@ -162,7 +96,7 @@ export function loadSavedLayout(
     } catch {
       // Ignore
     }
-    applyPreset(api, fallbackPreset);
+    applyPreset(api);
     return false;
   }
 }
