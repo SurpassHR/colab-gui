@@ -1,0 +1,48 @@
+# Colab GUI Workbench
+
+面向多 Google 账号的 Colab 桌面端开发工作台（macOS 与 Linux Niri Wayland），底层由单一 Go 守护进程调度 `google-colab-cli`，并通过标准 HTTP REST + WebSocket/SSE API 为后续独立 Web GUI 模式预留清晰接口。
+
+## 核心能力
+
+- **多 Google 账号彻底隔离**：使用 `colab --auth=adc --config <account>/sessions.json` 与 `GOOGLE_APPLICATION_CREDENTIALS=<account>/adc.json`，不依赖系统钥匙串单账号凭证。
+- **Compute Units 额度与速率监控**：按账号展示余额、消耗速率（CU/hr）、活跃分配数及预估可用时长（60 秒缓存 + 会话启停即时刷新）。
+- **网页授权挂载 Google Drive + 浏览器 Cookie 快速导入**：桌面端按账号隔离 Chromium 分区（`persist:account-<id>`），支持扫描 Chrome / Chromium / Brave / Edge / Firefox Profile 定向导入 Google 域 Cookie，并在需要时一键回退至独立外部 Chrome/Chromium 配置目录。
+- **单连接 SSH 多路复用**：每个 Colab 会话仅建立 1 条 `colab ssh --proxy-mode` 复用 `ssh.Client`（自动使用或生成 `ed25519` 密钥），统一承载：
+  - 持久可重连的交互式 SSH 终端（256 KB 环形输出缓冲）
+  - 类 VS Code 的端口自动发现与动态 TCP 端口转发（默认 `127.0.0.1`，可切换 `0.0.0.0`）
+  - 远端 VM 资源监控（CPU / 内存 / GPU / 显存 / 硬盘）与本机网络速率/延迟探测
+- **侧边树状文件管理**：懒加载浏览 `/content` 与 `/content/drive`，支持拖拽上传与右键 / `⋯` 菜单下载、复制路径、删除。
+- **可拖拽模块化布局**：基于 Dockview 的 5 类独立面板（账号与会话、远端文件、SSH 终端、端口转发、资源与网络）与 3 套一键预设布局（`IDE 双栏` / `工作台三栏` / `紧凑平铺`）。
+
+## 前置依赖
+
+- `google-colab-cli`（已验证 `0.8.1`，位于 `PATH` 或 `~/.local/bin/colab`）
+- Go `1.24+`
+- Node.js `20+` 与 `pnpm`
+
+## 常用命令
+
+```bash
+# 运行全部单元测试（Go -race + Frontend + Desktop）
+make test
+
+# 构建全部产物（Go 后端二进制 + 前端静态资源 + Electron 主进程）
+make build
+
+# 启动桌面端应用
+make dev
+
+# 仅在浏览器中预览前端 Demo（Mock 模式）
+cd frontend && pnpm dev
+```
+
+## Linux（Niri / Wayland）说明
+
+Electron 主进程在 Linux 下自动启用 Wayland 支持（`--ozone-platform-hint=auto` 与 `UseOzonePlatform,WaylandWindowDecorations`），不依赖 WebKitGTK 或 X11。
+
+## 目录结构
+
+- `backend/` — Go 后端（单二进制，暴露标准 HTTP REST / WebSocket / SSE API，预留 `--host` 与 `--token` 供未来 Web GUI 模式复用）
+- `frontend/` — React 19 + TypeScript + Vite + Tailwind CSS v4 + Dockview + xterm.js
+- `desktop/` — 轻量 Electron 外壳（本地拉起 Go 后端、按账号隔离浏览器窗口与 Cookie 注入）
+- `docs/superpowers/` — 设计文档与实现计划

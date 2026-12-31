@@ -1,0 +1,380 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DockviewReact,
+  type DockviewApi,
+  type DockviewReadyEvent,
+  type IDockviewPanelProps,
+} from 'dockview';
+import {
+  Columns3,
+  HardDrive,
+  LayoutGrid,
+  Minimize2,
+  PanelTop,
+  Settings,
+  Terminal,
+  X,
+} from 'lucide-react';
+import type { LayoutPreset, PanelKind } from './api/types';
+import { DemoProvider, useDemo } from './demo/mockStore';
+import { applyPreset, loadSavedLayout, PANEL_META, saveLayout } from './layout/presets';
+import { AccountsPanel } from './panels/AccountsPanel';
+import { FileTreePanel } from './panels/FileTreePanel';
+import { PortsPanel } from './panels/PortsPanel';
+import { TelemetryPanel } from './panels/TelemetryPanel';
+import { TerminalPanel } from './panels/TerminalPanel';
+import { AddAccountModal } from './modals/AddAccountModal';
+import { DriveMountModal } from './modals/DriveMountModal';
+import { NewSessionModal } from './modals/NewSessionModal';
+import { SettingsModal } from './modals/SettingsModal';
+
+function Workbench() {
+  const {
+    isLiveMode,
+    activeAccount,
+    activeSession,
+    terminals,
+    telemetry,
+    createTerminal,
+    startDriveMount,
+    toasts,
+    dismissToast,
+  } = useDemo();
+
+  const apiRef = useRef<DockviewApi | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const terminalsRef = useRef(terminals);
+  terminalsRef.current = terminals;
+  const openingSessionsRef = useRef<Set<string>>(new Set());
+  const [activePreset, setActivePreset] = useState<LayoutPreset>('ide');
+  const [addAccountOpen, setAddAccountOpen] = useState(false);
+  const [newSessionAccountId, setNewSessionAccountId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const panelsPopoverRef = useRef<HTMLDivElement>(null);
+
+  const attachTerminalPanel = useCallback(
+    (api: DockviewApi, termId: string, sessionName: string, liveIds?: Set<string>) => {
+      const panelId = `panel-${termId}`;
+      const existing = api.getPanel(panelId);
+      if (existing) {
+        existing.api.setActive();
+        return;
+      }
+      const existingTerm = api.panels.find((p) => p.view.contentComponent === 'terminal');
+      const panel = api.addPanel({
+        id: panelId,
+        component: 'terminal',
+        title: `${sessionName} · bash`,
+        params: { terminalId: termId },
+        position: existingTerm ? { referencePanel: existingTerm, direction: 'within' } : undefined,
+      });
+      panel.api.setActive();
+
+      if (liveIds) {
+        for (const p of [...api.panels]) {
+          if (p.id === panelId || p.view.contentComponent !== 'terminal') continue;
+          const pid = (p.params as { terminalId?: string } | undefined)?.terminalId;
+          if (pid && !liveIds.has(pid)) {
+            p.api.close();
+          }
+        }
+      }
+    },
+    [],
+  );
+
+  const openTerminalPanel = useCallback(
+    async (accountId: string, sessionName: string) => {
+      const lockKey = `${accountId}::${sessionName}`;
+      if (openingSessionsRef.current.has(lockKey)) return;
+      openingSessionsRef.current.add(lockKey);
+      try {
+        const term = await createTerminal(accountId, sessionName);
+        if (!term) return;
+        const api = apiRef.current;
+        if (!api) return;
+        const liveIds = isLiveMode
+          ? new Set([...terminalsRef.current.map((t) => t.id), term.id])
+          : undefined;
+        attachTerminalPanel(api, term.id, sessionName, liveIds);
+      } finally {
+        openingSessionsRef.current.delete(lockKey);
+      }
+    },
+    [attachTerminalPanel, createTerminal, isLiveMode],
+  );
+
+  const openTerminalRef = useRef(openTerminalPanel);
+  openTerminalRef.current = openTerminalPanel;
+  const stableOpenTerminal = useCallback(
+    (accountId: string, sessionName: string) => openTerminalRef.current(accountId, sessionName),
+    [],
+  );
+
+  useEffect(() => {
+    if (!isLiveMode || !apiRef.current || terminals.length === 0) return;
+    const api = apiRef.current;
+    const liveIds = new Set(terminals.map((t) => t.id));
+    for (const term of terminals) {
+      attachTerminalPanel(api, term.id, term.sessionName, liveIds);
+    }
+  }, [attachTerminalPanel, isLiveMode, terminals]);
+
+  const restorePanel = useCallback((kind: PanelKind) => {
+    const api = apiRef.current;
+    if (!api) return;
+    if (kind === 'terminal') {
+      if (activeAccount && activeSession) {
+        void openTerminalPanel(activeAccount.id, activeSession.name);
+      }
+      return;
+    }
+    const meta = PANEL_META[kind];
+    const existing = api.getPanel(meta.id);
+    if (existing) {
+      existing.api.setActive();
+      return;
+    }
+    const panel = api.addPanel({
+      id: meta.id,
+      component: kind,
+      title: meta.title,
+    });
+    panel.api.setActive();
+    panelsPopoverRef.current?.hidePopover?.();
+  }, [activeAccount, activeSession, openTerminalPanel]);
+
+  const handleSwitchPreset = useCallback((preset: LayoutPreset) => {
+    const api = apiRef.current;
+    if (!api) return;
+    applyPreset(api, preset);
+    saveLayout(api);
+    setActivePreset(preset);
+  }, []);
+
+  const handleReady = useCallback((event: DockviewReadyEvent) => {
+    apiRef.current = event.api;
+    loadSavedLayout(event.api, window.localStorage, 'ide');
+
+    event.api.onDidLayoutChange(() => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        if (apiRef.current) saveLayout(apiRef.current);
+      }, 300);
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  const components = useMemo(
+    () => ({
+      accounts: (_props: IDockviewPanelProps) => (
+        <AccountsPanel
+          onOpenAddAccount={() => setAddAccountOpen(true)}
+          onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
+          onOpenTerminal={stableOpenTerminal}
+        />
+      ),
+      files: (_props: IDockviewPanelProps) => <FileTreePanel />,
+      ports: (_props: IDockviewPanelProps) => <PortsPanel />,
+      telemetry: (_props: IDockviewPanelProps) => <TelemetryPanel />,
+      terminal: (props: IDockviewPanelProps<{ terminalId: string }>) => (
+        <TerminalPanel
+          terminalId={props.params.terminalId}
+          onOpenSessionTerminal={stableOpenTerminal}
+          onTerminated={() => {
+            props.api.close();
+          }}
+        />
+      ),
+    }),
+    [stableOpenTerminal],
+  );
+
+  const presets: Array<{ id: LayoutPreset; label: string; icon: typeof LayoutGrid }> = [
+    { id: 'ide', label: 'IDE 双栏', icon: LayoutGrid },
+    { id: 'workbench', label: '工作台三栏', icon: Columns3 },
+    { id: 'compact', label: '紧凑平铺', icon: Minimize2 },
+  ];
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-text-primary">
+      {/* Top Workbench Bar */}
+      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border-subtle bg-[#151920] px-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-accent text-[#111419]">
+              <Terminal className="h-3.5 w-3.5 stroke-[2.5]" />
+            </span>
+            <span className="text-[13px] font-semibold tracking-tight text-text-primary">
+              Colab GUI
+            </span>
+            <span
+              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                isLiveMode
+                  ? 'bg-teal-soft text-teal-accent'
+                  : 'bg-amber-soft text-amber-accent'
+              }`}
+            >
+              {isLiveMode ? '桌面端 · Go 后端' : '前端 Demo'}
+            </span>
+          </div>
+
+          {activeAccount && activeSession && (
+            <div className="hidden items-center gap-2 rounded-md border border-border-subtle bg-panel px-2.5 py-1 text-[11.5px] lg:flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-teal-accent" />
+              <span className="text-text-secondary">{activeAccount.email}</span>
+              <span className="text-text-muted">/</span>
+              <span className="font-mono font-medium text-text-primary">{activeSession.name}</span>
+              <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                {activeSession.accelerator}
+              </span>
+              <span className="font-mono text-[10.5px] tabular-nums text-amber-accent">
+                {activeAccount.usage.paidComputeUnitsBalance.toFixed(1)} CU
+              </span>
+              <span className="font-mono text-[10.5px] tabular-nums text-teal-accent">
+                {telemetry.colabLatencyMs}ms
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {activeAccount && activeSession && (
+            <button
+              type="button"
+              onClick={() => startDriveMount(activeAccount.id, activeSession.name)}
+              className="hidden h-7 items-center gap-1.5 rounded-md border border-teal-accent/40 bg-teal-soft px-2.5 text-xs font-medium text-teal-accent transition-colors hover:bg-teal-accent/25 sm:inline-flex"
+            >
+              <HardDrive className="h-3.5 w-3.5" />
+              挂载 Drive
+            </button>
+          )}
+
+          {/* Layout preset switcher */}
+          <div className="flex items-center rounded-md border border-border-subtle bg-canvas p-0.5">
+            {presets.map((p) => {
+              const Icon = p.icon;
+              const active = activePreset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handleSwitchPreset(p.id)}
+                  className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'bg-raised text-amber-accent'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  <Icon className="h-3 w-3" />
+                  <span className="hidden md:inline">{p.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Restore / open panels menu */}
+          <button
+            type="button"
+            popoverTarget="panels-restore-menu"
+            className="inline-flex h-7 items-center gap-1 rounded-md border border-border-subtle bg-panel px-2 text-xs text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+          >
+            <PanelTop className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">面板</span>
+          </button>
+          <div
+            id="panels-restore-menu"
+            ref={panelsPopoverRef}
+            popover="auto"
+            className="colab-popover fixed right-12 top-11"
+          >
+            {(Object.keys(PANEL_META) as PanelKind[]).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => restorePanel(kind)}
+                className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+              >
+                <span>{PANEL_META[kind].label}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="打开设置"
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-border-subtle bg-panel text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Dockable Modular Workbench */}
+      <main className="min-h-0 flex-1 overflow-hidden">
+        <DockviewReact
+          className="colab-dockview dockview-theme-abyss h-full w-full"
+          components={components}
+          onReady={handleReady}
+        />
+      </main>
+
+      {/* Modals */}
+      <AddAccountModal open={addAccountOpen} onClose={() => setAddAccountOpen(false)} />
+      <DriveMountModal />
+      <NewSessionModal
+        open={Boolean(newSessionAccountId)}
+        defaultAccountId={newSessionAccountId ?? ''}
+        onClose={() => setNewSessionAccountId(null)}
+      />
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
+      {/* Toast stack */}
+      {toasts.length > 0 && (
+        <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-32px)] flex-col gap-2">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`pointer-events-auto flex items-start justify-between gap-2 rounded-lg border px-3 py-2.5 shadow-xl ${
+                t.tone === 'success'
+                  ? 'border-teal-accent/40 bg-[#182426]'
+                  : t.tone === 'error'
+                    ? 'border-danger/45 bg-[#291b1e]'
+                    : t.tone === 'warning'
+                      ? 'border-amber-accent/45 bg-[#272116]'
+                      : 'border-border-strong bg-raised'
+              }`}
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-text-primary">{t.title}</div>
+                {t.detail && <div className="mt-0.5 text-[11px] text-text-secondary">{t.detail}</div>}
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissToast(t.id)}
+                aria-label="关闭通知"
+                className="shrink-0 rounded p-0.5 text-text-muted hover:text-text-primary"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <DemoProvider>
+      <Workbench />
+    </DemoProvider>
+  );
+}

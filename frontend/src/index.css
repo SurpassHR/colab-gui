@@ -1,0 +1,197 @@
+@import "tailwindcss";
+@import "dockview/dist/styles/dockview.css";
+@import "@xterm/xterm/css/xterm.css";
+
+@theme {
+  --color-canvas: #13161b;
+  --color-panel: #191d24;
+  --color-raised: #212731;
+  --color-hover: #28303d;
+  --color-border-subtle: #2b3340;
+  --color-border-strong: #3a4556;
+  --color-amber-accent: #f59e0b;
+  --color-amber-soft: #f59e0b22;
+  --color-teal-accent: #2dd4bf;
+  --color-teal-soft: #2dd4bf1f;
+  --color-danger: #f87171;
+  --color-danger-soft: #f8717120;
+  --color-text-primary: #e6edf3;
+  --color-text-secondary: #8b97a8;
+  --color-text-muted: #5c687a;
+  --font-sans: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Menlo", "Monaco", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  accent-color: #f59e0b;
+  --scrollbar-thumb: #465366;
+  --scrollbar-track: #161a21;
+  font-family: var(--font-sans);
+  background-color: #13161b;
+  color: #e6edf3;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background-color: #13161b;
+  color: #e6edf3;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom Scrollbar (Modern standard + WebKit fallback) */
+.workbench-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .workbench-scroll {
+    scrollbar-width: auto;
+  }
+  .workbench-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .workbench-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  .workbench-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Native Modal Dialog */
+dialog.colab-dialog {
+  display: none;
+  margin: auto;
+  padding: 0;
+  border: 1px solid #323c4c;
+  border-radius: 10px;
+  background: #191d24;
+  color: #e6edf3;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  max-width: min(560px, calc(100vw - 32px));
+  width: 100%;
+}
+
+dialog.colab-dialog[open] {
+  display: block;
+}
+
+dialog.colab-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.colab-dialog::backdrop {
+  background: rgba(9, 11, 15, 0.72);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Popover Context Menu */
+[popover].colab-popover {
+  margin: 0;
+  padding: 4px;
+  border: 1px solid #344052;
+  border-radius: 8px;
+  background: #1e242e;
+  color: #e6edf3;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  min-width: 168px;
+}
+
+[popover].colab-popover:is(:popover-open, .\:popover-open) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+@supports not selector(:popover-open) {
+  [popover].colab-popover:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+/* Dockview Dark Slate Laboratory Theme */
+.colab-dockview.dockview-theme-abyss,
+.colab-dockview.dockview-theme-dark {
+  --dv-color-abyss: #13161b;
+  --dv-color-surface: #191d24;
+  --dv-background-color: #13161b;
+  --dv-paneview-active-outline-color: #f59e0b;
+  --dv-tabs-and-actions-container-font-size: 12px;
+  --dv-tabs-and-actions-container-height: 34px;
+  --dv-drag-over-background-color: rgba(245, 158, 11, 0.14);
+  --dv-drag-over-border-color: #f59e0b;
+  --dv-tabs-container-scrollbar-color: #3a4556;
+  --dv-icon-hover-background-color: #28303d;
+  --dv-floating-box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --dv-group-view-background-color: #191d24;
+  --dv-tabs-and-actions-container-background-color: #151920;
+  --dv-activegroup-visiblepanel-tab-background-color: #191d24;
+  --dv-activegroup-hiddenpanel-tab-background-color: #151920;
+  --dv-inactivegroup-visiblepanel-tab-background-color: #191d24;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: #151920;
+  --dv-tab-divider-color: #252c38;
+  --dv-activegroup-visiblepanel-tab-color: #e6edf3;
+  --dv-activegroup-hiddenpanel-tab-color: #8b97a8;
+  --dv-inactivegroup-visiblepanel-tab-color: #c9d4e2;
+  --dv-inactivegroup-hiddenpanel-tab-color: #6d798b;
+  --dv-separator-border: #2b3340;
+  --dv-paneview-header-border-color: #2b3340;
+  --dv-tab-border-bottom-color: transparent;
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: #f59e0b;
+  --dv-active-sash-transition-duration: 0.12s;
+  --dv-active-sash-transition-delay: 0.12s;
+}
+
+.colab-dockview .dv-tab {
+  border-right: 1px solid #232a35;
+  padding-inline: 10px;
+}
+
+.colab-dockview .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 #f59e0b;
+}
+
+.colab-dockview .dv-tabs-and-actions-container {
+  border-bottom: 1px solid #2b3340;
+}
+
+.colab-dockview .dv-groupview {
+  border: 1px solid #262e3a;
+}
+
+.colab-dockview .dv-content-container {
+  background: #191d24;
+}
+
+.colab-dockview .dv-default-tab-content {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.xterm {
+  padding: 6px 8px;
+  height: 100%;
+}
+
+.xterm .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: #3e4a5c #101318;
+}

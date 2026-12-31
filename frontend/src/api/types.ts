@@ -1,0 +1,133 @@
+export type Accelerator = 'CPU' | 'T4' | 'L4' | 'G4' | 'A100' | 'H100' | 'V5E1' | 'V6E1';
+
+export type LayoutPreset = 'ide' | 'workbench' | 'compact';
+
+export type PanelKind = 'accounts' | 'terminal' | 'files' | 'ports' | 'telemetry';
+
+export interface UsageInfo {
+  paidComputeUnitsBalance: number;
+  consumptionRateHourly: number;
+  assignmentsCount: number;
+  fetchedAt: string;
+}
+
+export interface SessionInfo {
+  name: string;
+  accountId: string;
+  accelerator: Accelerator;
+  highMem: boolean;
+  status: 'running' | 'starting' | 'stopping';
+  driveMounted: boolean;
+  mountPath: string;
+  uptimeMinutes: number;
+  webUrl: string;
+  remoteOnly?: boolean;
+  endpoint?: string;
+}
+
+export interface Account {
+  id: string;
+  email: string;
+  displayName: string;
+  initials: string;
+  avatarColor: string;
+  browser?: string;
+  browserProfileDirectory?: string;
+  usage: UsageInfo;
+  sessions: SessionInfo[];
+}
+
+export interface TerminalInfo {
+  id: string;
+  accountId: string;
+  sessionName: string;
+  title: string;
+  status: 'connected' | 'reconnecting' | 'exited';
+  bufferBytes: number;
+  maxBufferBytes: number;
+  reconnectSeq?: number;
+}
+
+export interface DetectedPort {
+  port: number;
+  process: string;
+  protocol: 'tcp';
+  source: string;
+}
+
+export interface ForwardRule {
+  id: string;
+  accountId: string;
+  sessionName: string;
+  remotePort: number;
+  localPort: number;
+  bindAddress: '127.0.0.1' | '0.0.0.0';
+  label: string;
+  status: 'active' | 'error';
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  type: 'file' | 'directory';
+  size?: number;
+  modifiedAt?: string;
+  isDriveRoot?: boolean;
+  children?: FileEntry[];
+}
+
+export interface TelemetrySnapshot {
+  cpuPercent: number;
+  memUsedGB: number;
+  memTotalGB: number;
+  gpuAvailable: boolean;
+  gpuName: string;
+  gpuUtilPercent: number;
+  gpuMemUsedMB: number;
+  gpuMemTotalMB: number;
+  diskUsedGB: number;
+  diskTotalGB: number;
+  localTxKBps: number;
+  localRxKBps: number;
+  colabOnline: boolean;
+  colabLatencyMs: number;
+  proxyActive: boolean;
+}
+
+export interface BrowserProfile {
+  id: string;
+  browser: 'chrome' | 'chromium' | 'brave' | 'edge' | 'firefox';
+  profileName: string;
+  profileDirectory?: string;
+  emailHint: string;
+  cookieCount?: number;
+}
+
+export interface DriveMountJob {
+  jobId: string;
+  accountId: string;
+  sessionName: string;
+  email: string;
+  mountPath: string;
+  authUrl: string;
+  stage: 'connecting' | 'auth_required' | 'propagating' | 'mounted';
+  logs: string[];
+  browserMode: 'electron' | 'chrome';
+  browser?: string;
+  browserProfileDirectory?: string;
+}
+
+export interface AppSettings {
+  proxyUrl: string;
+  colabBinaryPath: string;
+  defaultMountPath: string;
+  autoForwardPorts: boolean;
+  authBrowserMode: 'electron' | 'chrome';
+}
+
+export interface ToastMessage {
+  id: string;
+  title: string;
+  detail?: string;
+  tone: 'info' | 'success' | 'warning' | 'error';
+}

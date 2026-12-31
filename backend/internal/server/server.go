@@ -1,0 +1,614 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/xmsthc/colab-gui/backend/internal/browserimport"
+	"github.com/xmsthc/colab-gui/backend/internal/colab"
+	"github.com/xmsthc/colab-gui/backend/internal/config"
+	"github.com/xmsthc/colab-gui/backend/internal/drivemount"
+	"github.com/xmsthc/colab-gui/backend/internal/files"
+	"github.com/xmsthc/colab-gui/backend/internal/ports"
+	"github.com/xmsthc/colab-gui/backend/internal/sshbus"
+	"github.com/xmsthc/colab-gui/backend/internal/telemetry"
+	"github.com/xmsthc/colab-gui/backend/internal/terminal"
+)
+
+type Options struct {
+	Store *config.Store
+	Token string
+}
+
+type Server struct {
+	store     *config.Store
+	token     string
+	hub       *EventHub
+	runner    *colab.Runner
+	oauth     *colab.OAuthManager
+	mounts    *drivemount.Manager
+	sshBus    *sshbus.Bus
+	terminals *terminal.Manager
+	ports     *ports.Manager
+	files     *files.Service
+	telemetry *telemetry.Collector
+	handler   http.Handler
+}
+
+func New(opts Options) *Server {
+	hub := NewEventHub()
+	runner := colab.NewRunner(opts.Store)
+	oauth := colab.NewOAuthManager(opts.Store, runner.ColabBinary)
+	mounts := drivemount.NewManager(runner, opts.Store, func(e drivemount.Event) {
+		hub.Publish(Event{Type: e.Type, Data: e.Data})
+	})
+	bus := sshbus.NewBus(runner, opts.Store)
+	termMgr := terminal.NewManager(bus)
+	portsMgr := ports.NewManager(bus, opts.Store, func(evtType string, data any) {
+		hub.Publish(Event{Type: evtType, Data: data})
+	})
+	bus.OnDisconnect(func(accountID, sessionName string) {
+		portsMgr.CleanupSession(accountID, sessionName)
+		hub.Publish(Event{Type: "ssh_disconnected", Data: map[string]string{
+			"accountId":   accountID,
+			"sessionName": sessionName,
+		}})
+	})
+	filesSvc := files.NewService(opts.Store, runner, bus)
+	telCol := telemetry.NewCollector(opts.Store, runner, bus, portsMgr)
+
+	s := &Server{
+		store:     opts.Store,
+		token:     opts.Token,
+		hub:       hub,
+		runner:    runner,
+		oauth:     oauth,
+		mounts:    mounts,
+		sshBus:    bus,
+		terminals: termMgr,
+		ports:     portsMgr,
+		files:     filesSvc,
+		telemetry: telCol,
+	}
+	s.handler = WithTokenAuth(opts.Token, s.routes())
+	return s
+}
+
+func (s *Server) Handler() http.Handler { return s.handler }
+
+func (s *Server) Shutdown() {
+	s.sshBus.CloseAll()
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		bin, err := s.runner.ColabBinary()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":          true,
+			"colabBinary": bin,
+			"colabFound":  err == nil,
+		})
+	})
+	mux.Handle("GET /api/events", s.hub)
+
+	// Settings
+	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
+		cfg, err := s.store.LoadSettings()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, cfg)
+	})
+	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
+		var cfg config.Settings
+		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.store.SaveSettings(cfg); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, cfg)
+	})
+
+	// Accounts & OAuth
+	mux.HandleFunc("GET /api/accounts", s.handleListAccounts)
+	mux.HandleFunc("DELETE /api/accounts/{id}", s.handleDeleteAccount)
+	mux.HandleFunc("POST /api/accounts/auth/start", s.handleAuthStart)
+	mux.HandleFunc("POST /api/accounts/auth/complete", s.handleAuthComplete)
+	mux.HandleFunc("GET /api/accounts/{id}/usage", s.handleGetUsage)
+
+	// Sessions
+	mux.HandleFunc("GET /api/accounts/{id}/sessions", s.handleListSessions)
+	mux.HandleFunc("POST /api/accounts/{id}/sessions", s.handleCreateSession)
+	mux.HandleFunc("DELETE /api/accounts/{id}/sessions/{name}", s.handleStopSession)
+	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/restart", s.handleRestartSession)
+	mux.HandleFunc("GET /api/accounts/{id}/sessions/{name}/url", s.handleSessionURL)
+
+	// Drive Mount
+	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/drivemount", s.handleStartMount)
+	mux.HandleFunc("POST /api/mounts/{jobId}/confirm", s.handleConfirmMount)
+	mux.HandleFunc("DELETE /api/mounts/{jobId}", s.handleCancelMount)
+
+	// Persistent SSH Terminals
+	mux.HandleFunc("GET /api/terminals", s.handleListTerminals)
+	mux.HandleFunc("POST /api/terminals", s.handleCreateTerminal)
+	mux.HandleFunc("DELETE /api/terminals/{terminalId}", s.handleDeleteTerminal)
+	mux.HandleFunc("GET /api/ws/terminals/{terminalId}", s.handleTerminalWS)
+
+	// Port Forwarding
+	mux.HandleFunc("GET /api/accounts/{id}/sessions/{name}/ports", s.handleListPorts)
+	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/ports/forward", s.handleForwardPort)
+	mux.HandleFunc("POST /api/ports/{forwardId}/toggle-bind", s.handleTogglePortBind)
+	mux.HandleFunc("DELETE /api/accounts/{id}/sessions/{name}/ports/{forwardId}", s.handleUnforwardPort)
+
+	// Remote Files
+	mux.HandleFunc("GET /api/accounts/{id}/sessions/{name}/files", s.handleListFiles)
+	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/files/upload", s.handleUploadFile)
+	mux.HandleFunc("GET /api/accounts/{id}/sessions/{name}/files/download", s.handleDownloadFile)
+	mux.HandleFunc("DELETE /api/accounts/{id}/sessions/{name}/files", s.handleDeleteFile)
+
+	// Telemetry WS
+	mux.HandleFunc("GET /api/ws/telemetry", s.handleTelemetryWS)
+
+	// Browser Cookie Import
+	mux.HandleFunc("GET /api/browser-import/profiles", s.handleListBrowserProfiles)
+	mux.HandleFunc("POST /api/browser-import/extract", s.handleExtractBrowserCookies)
+
+	return mux
+}
+
+func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
+	accts, err := s.store.ListAccounts()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, accts)
+}
+
+func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.store.DeleteAccount(id); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.runner.InvalidateUsage(id)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
+	draftID, authURL, err := s.oauth.StartAuth()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"draftId": draftID,
+		"authUrl": authURL,
+	})
+}
+
+func (s *Server) handleAuthComplete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DraftID                 string `json:"draftId"`
+		Code                    string `json:"code"`
+		Browser                 string `json:"browser"`
+		BrowserProfileDirectory string `json:"browserProfileDirectory"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	acct, err := s.oauth.CompleteAuth(r.Context(), req.DraftID, req.Code, colab.AuthBinding{
+		Browser:                 req.Browser,
+		BrowserProfileDirectory: req.BrowserProfileDirectory,
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, acct)
+}
+
+func (s *Server) handleGetUsage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	force := r.URL.Query().Get("refresh") == "1"
+	usage, err := s.runner.GetUsage(r.Context(), id, force)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, usage)
+}
+
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	sessions, err := s.runner.ListSessions(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sessions)
+}
+
+func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req colab.CreateSessionReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	sess, err := s.runner.CreateSession(r.Context(), id, req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, sess)
+}
+
+func (s *Server) handleStopSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	name := r.PathValue("name")
+	s.ports.CleanupSession(id, name)
+	_ = s.sshBus.CloseSession(id, name)
+	if err := s.runner.StopSession(r.Context(), id, name); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleRestartSession(w http.ResponseWriter, r *http.Request) {
+	if err := s.runner.RestartKernel(r.Context(), r.PathValue("id"), r.PathValue("name")); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSessionURL(w http.ResponseWriter, r *http.Request) {
+	u, err := s.runner.SessionWebURL(r.Context(), r.PathValue("id"), r.PathValue("name"))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"url": u})
+}
+
+func (s *Server) handleStartMount(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		MountPath string `json:"mountPath"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	jobID, err := s.mounts.StartMount(r.Context(), r.PathValue("id"), r.PathValue("name"), req.MountPath)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"mountJobId": jobID})
+}
+
+func (s *Server) handleConfirmMount(w http.ResponseWriter, r *http.Request) {
+	if err := s.mounts.Confirm(r.PathValue("jobId")); err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleCancelMount(w http.ResponseWriter, r *http.Request) {
+	_ = s.mounts.Cancel(r.PathValue("jobId"))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleListTerminals(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.terminals.List())
+}
+
+func (s *Server) handleCreateTerminal(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AccountID   string `json:"accountId"`
+		SessionName string `json:"sessionName"`
+		Cols        int    `json:"cols"`
+		Rows        int    `json:"rows"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	info, err := s.terminals.Create(r.Context(), req.AccountID, req.SessionName, req.Cols, req.Rows)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, info)
+}
+
+func (s *Server) handleDeleteTerminal(w http.ResponseWriter, r *http.Request) {
+	if err := s.terminals.Terminate(r.PathValue("terminalId")); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleTerminalWS(w http.ResponseWriter, r *http.Request) {
+	termID := r.PathValue("terminalId")
+	replay, out, writeFn, resizeFn, detach, err := s.terminals.Attach(termID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[terminal-ws] attach %s failed: %v\n", termID, err)
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	defer detach()
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[terminal-ws] accept %s failed: %v\n", termID, err)
+		return
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if len(replay) > 0 {
+		if err := conn.Write(ctx, websocket.MessageBinary, replay); err != nil {
+			fmt.Fprintf(os.Stderr, "[terminal-ws] replay %s failed: %v\n", termID, err)
+			return
+		}
+	}
+
+	errCh := make(chan error, 2)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				errCh <- ctx.Err()
+				return
+			case chunk, ok := <-out:
+				if !ok {
+					errCh <- nil
+					return
+				}
+				if err := conn.Write(ctx, websocket.MessageBinary, chunk); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}
+	}()
+
+	go func() {
+		for {
+			msgType, data, err := conn.Read(ctx)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if msgType == websocket.MessageText {
+				var ctrl struct {
+					Type string `json:"type"`
+					Cols int    `json:"cols"`
+					Rows int    `json:"rows"`
+				}
+				if json.Unmarshal(data, &ctrl) == nil && ctrl.Type == "resize" {
+					_ = resizeFn(ctrl.Cols, ctrl.Rows)
+					continue
+				}
+			}
+			if err := writeFn(data); err != nil {
+				errCh <- err
+				return
+			}
+		}
+	}()
+	closeErr := <-errCh
+	cancel()
+	if closeErr != nil && !errors.Is(closeErr, context.Canceled) && websocket.CloseStatus(closeErr) != websocket.StatusNormalClosure && websocket.CloseStatus(closeErr) != websocket.StatusGoingAway {
+		fmt.Fprintf(os.Stderr, "[terminal-ws] session %s closed: %v\n", termID, closeErr)
+	}
+}
+
+func (s *Server) handleListPorts(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.ports.List(r.PathValue("id"), r.PathValue("name")))
+}
+
+func (s *Server) handleForwardPort(w http.ResponseWriter, r *http.Request) {
+	var req ports.ForwardReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	rule, err := s.ports.Forward(r.Context(), r.PathValue("id"), r.PathValue("name"), req)
+	if err != nil {
+		if errors.Is(err, ports.ErrPortInUse) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, rule)
+}
+
+func (s *Server) handleTogglePortBind(w http.ResponseWriter, r *http.Request) {
+	rule, err := s.ports.ToggleBind(r.Context(), r.PathValue("forwardId"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rule)
+}
+
+func (s *Server) handleUnforwardPort(w http.ResponseWriter, r *http.Request) {
+	_ = s.ports.Unforward(r.PathValue("forwardId"))
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Query().Get("path")
+	entries, err := s.files.ListDir(r.Context(), r.PathValue("id"), r.PathValue("name"), p)
+	if err != nil {
+		if errors.Is(err, files.ErrInvalidPath) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, entries)
+}
+
+func (s *Server) handleUploadFile(w http.ResponseWriter, r *http.Request) {
+	targetDir := r.URL.Query().Get("path")
+	if err := r.ParseMultipartForm(64 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer file.Close()
+	if err := s.files.UploadStream(r.Context(), r.PathValue("id"), r.PathValue("name"), targetDir, header.Filename, file); err != nil {
+		if errors.Is(err, files.ErrInvalidPath) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
+	remotePath := r.URL.Query().Get("path")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	filename, err := s.files.DownloadStream(r.Context(), r.PathValue("id"), r.PathValue("name"), remotePath, w)
+	if filename != "" {
+		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	}
+	if err != nil {
+		if errors.Is(err, files.ErrInvalidPath) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+}
+
+func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
+	remotePath := r.URL.Query().Get("path")
+	if err := s.files.Delete(r.Context(), r.PathValue("id"), r.PathValue("name"), remotePath); err != nil {
+		if errors.Is(err, files.ErrInvalidPath) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleTelemetryWS(w http.ResponseWriter, r *http.Request) {
+	accountID := r.URL.Query().Get("accountId")
+	sessionName := r.URL.Query().Get("session")
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	readCtx := conn.CloseRead(ctx)
+
+	send := func() error {
+		snap := s.telemetry.Snapshot(readCtx, accountID, sessionName)
+		b, err := json.Marshal(snap)
+		if err != nil {
+			return err
+		}
+		return conn.Write(readCtx, websocket.MessageText, b)
+	}
+	if err := send(); err != nil {
+		return
+	}
+	ticker := time.NewTicker(2500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-readCtx.Done():
+			return
+		case <-ticker.C:
+			if err := send(); err != nil {
+				return
+			}
+		}
+	}
+}
+
+func (s *Server) handleListBrowserProfiles(w http.ResponseWriter, r *http.Request) {
+	profiles, err := browserimport.ScanProfiles()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if profiles == nil {
+		profiles = []browserimport.BrowserProfile{}
+	}
+	writeJSON(w, http.StatusOK, profiles)
+}
+
+func (s *Server) handleExtractBrowserCookies(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ProfileID string `json:"profileId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	profiles, err := browserimport.ScanProfiles()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	for _, p := range profiles {
+		if p.ID == req.ProfileID {
+			cookies, err := browserimport.ExtractGoogleCookies(p)
+			if err != nil {
+				writeError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"profile": p,
+				"cookies": cookies,
+				"count":   len(cookies),
+			})
+			return
+		}
+	}
+	writeError(w, http.StatusNotFound, "browser profile not found")
+}

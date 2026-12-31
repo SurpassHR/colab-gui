@@ -1,0 +1,1444 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiClient } from '../api/client';
+import { getPlatformBridge } from '../platform/bridge';
+import type {
+  Accelerator,
+  Account,
+  AppSettings,
+  BrowserProfile,
+  DetectedPort,
+  DriveMountJob,
+  FileEntry,
+  ForwardRule,
+  SessionInfo,
+  TelemetrySnapshot,
+  TerminalInfo,
+  ToastMessage,
+} from '../api/types';
+
+function sessionKey(accountId: string, sessionName: string) {
+  return `${accountId}::${sessionName}`;
+}
+
+const ACCELERATOR_BURN_RATE: Record<Accelerator, number> = {
+  CPU: 0.07,
+  T4: 1.96,
+  L4: 4.82,
+  G4: 6.45,
+  A100: 11.77,
+  H100: 18.4,
+  V5E1: 3.12,
+  V6E1: 6.8,
+};
+
+function makeBaseFiles(driveMounted: boolean): FileEntry[] {
+  const base: FileEntry[] = [
+    {
+      name: 'workspace',
+      path: '/content/workspace',
+      type: 'directory',
+      modifiedAt: '12 分钟前',
+      children: [
+        { name: 'train.py', path: '/content/workspace/train.py', type: 'file', size: 14280, modifiedAt: '12 分钟前' },
+        { name: 'eval.py', path: '/content/workspace/eval.py', type: 'file', size: 6120, modifiedAt: '1 小时前' },
+        { name: 'config.yaml', path: '/content/workspace/config.yaml', type: 'file', size: 1840, modifiedAt: '2 小时前' },
+        { name: 'requirements.txt', path: '/content/workspace/requirements.txt', type: 'file', size: 642, modifiedAt: '今天 14:20' },
+      ],
+    },
+    {
+      name: 'checkpoints',
+      path: '/content/checkpoints',
+      type: 'directory',
+      modifiedAt: '5 分钟前',
+      children: [
+        { name: 'epoch_03.pt', path: '/content/checkpoints/epoch_03.pt', type: 'file', size: 428_340_000, modifiedAt: '5 分钟前' },
+        { name: 'metrics.json', path: '/content/checkpoints/metrics.json', type: 'file', size: 3420, modifiedAt: '4 分钟前' },
+      ],
+    },
+    {
+      name: 'logs',
+      path: '/content/logs',
+      type: 'directory',
+      modifiedAt: '刚刚',
+      children: [
+        { name: 'train.log', path: '/content/logs/train.log', type: 'file', size: 92400, modifiedAt: '刚刚' },
+      ],
+    },
+    {
+      name: 'README.md',
+      path: '/content/README.md',
+      type: 'file',
+      size: 2150,
+      modifiedAt: '今天 10:05',
+    },
+  ];
+
+  if (driveMounted) {
+    base.unshift({
+      name: 'drive',
+      path: '/content/drive',
+      type: 'directory',
+      isDriveRoot: true,
+      modifiedAt: '已挂载',
+      children: [
+        {
+          name: 'MyDrive',
+          path: '/content/drive/MyDrive',
+          type: 'directory',
+          modifiedAt: '已同步',
+          children: [
+            {
+              name: 'datasets',
+              path: '/content/drive/MyDrive/datasets',
+              type: 'directory',
+              children: [
+                {
+                  name: 'imagenet_subset.tar',
+                  path: '/content/drive/MyDrive/datasets/imagenet_subset.tar',
+                  type: 'file',
+                  size: 1_842_000_000,
+                  modifiedAt: '昨天 21:40',
+                },
+                {
+                  name: 'labels (v2).csv',
+                  path: '/content/drive/MyDrive/datasets/labels (v2).csv',
+                  type: 'file',
+                  size: 512_000,
+                  modifiedAt: '昨天 18:12',
+                },
+              ],
+            },
+            {
+              name: 'models',
+              path: '/content/drive/MyDrive/models',
+              type: 'directory',
+              children: [
+                {
+                  name: 'llama-lora-final.safetensors',
+                  path: '/content/drive/MyDrive/models/llama-lora-final.safetensors',
+                  type: 'file',
+                  size: 312_000_000,
+                  modifiedAt: '3 天前',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  }
+
+  return base;
+}
+
+const INITIAL_ACCOUNTS: Account[] = [
+  {
+    id: 'acc-alice',
+    email: 'alice.ml@gmail.com',
+    displayName: 'Alice Lin',
+    initials: 'AL',
+    avatarColor: '#f59e0b',
+    usage: {
+      paidComputeUnitsBalance: 142.8,
+      consumptionRateHourly: 13.73,
+      assignmentsCount: 2,
+      fetchedAt: new Date().toISOString(),
+    },
+    sessions: [
+      {
+        name: 'train-a100',
+        accountId: 'acc-alice',
+        accelerator: 'A100',
+        highMem: true,
+        status: 'running',
+        driveMounted: true,
+        mountPath: '/content/drive',
+        uptimeMinutes: 46,
+        webUrl: 'https://colab.research.google.com/notebooks/empty.ipynb',
+      },
+      {
+        name: 'eval-t4',
+        accountId: 'acc-alice',
+        accelerator: 'T4',
+        highMem: false,
+        status: 'running',
+        driveMounted: false,
+        mountPath: '/content/drive',
+        uptimeMinutes: 18,
+        webUrl: 'https://colab.research.google.com/notebooks/empty.ipynb',
+      },
+    ],
+  },
+  {
+    id: 'acc-bob',
+    email: 'bob.research@gmail.com',
+    displayName: 'Bob Zhang',
+    initials: 'BZ',
+    avatarColor: '#2dd4bf',
+    usage: {
+      paidComputeUnitsBalance: 64.5,
+      consumptionRateHourly: 4.82,
+      assignmentsCount: 1,
+      fetchedAt: new Date().toISOString(),
+    },
+    sessions: [
+      {
+        name: 'gradio-l4',
+        accountId: 'acc-bob',
+        accelerator: 'L4',
+        highMem: false,
+        status: 'running',
+        driveMounted: true,
+        mountPath: '/content/drive',
+        uptimeMinutes: 82,
+        webUrl: 'https://colab.research.google.com/notebooks/empty.ipynb',
+      },
+    ],
+  },
+];
+
+const INITIAL_BROWSER_PROFILES: BrowserProfile[] = [
+  { id: 'prof-chrome-1', browser: 'chrome', profileName: 'Personal', profileDirectory: 'Default', emailHint: 'alice.ml@gmail.com', cookieCount: 18 },
+  { id: 'prof-chrome-2', browser: 'chrome', profileName: 'Lab Work', profileDirectory: 'Profile 1', emailHint: 'charlie.lab@gmail.com', cookieCount: 14 },
+  { id: 'prof-firefox-1', browser: 'firefox', profileName: 'default-release', emailHint: 'bob.research@gmail.com', cookieCount: 11 },
+];
+
+const INITIAL_TERMINALS: TerminalInfo[] = [
+  {
+    id: 'term-1',
+    accountId: 'acc-alice',
+    sessionName: 'train-a100',
+    title: 'train-a100 (bash)',
+    status: 'connected',
+    bufferBytes: 4820,
+    maxBufferBytes: 262144,
+  },
+];
+
+const INITIAL_FORWARDS: ForwardRule[] = [
+  {
+    id: 'fwd-1',
+    accountId: 'acc-alice',
+    sessionName: 'train-a100',
+    remotePort: 6006,
+    localPort: 6006,
+    bindAddress: '127.0.0.1',
+    label: 'tensorboard',
+    status: 'active',
+  },
+  {
+    id: 'fwd-2',
+    accountId: 'acc-bob',
+    sessionName: 'gradio-l4',
+    remotePort: 7860,
+    localPort: 7860,
+    bindAddress: '127.0.0.1',
+    label: 'gradio-app',
+    status: 'active',
+  },
+];
+
+const INITIAL_DETECTED_PORTS: Record<string, DetectedPort[]> = {
+  [sessionKey('acc-alice', 'train-a100')]: [
+    { port: 6006, process: 'tensorboard', protocol: 'tcp', source: 'ss -tlnp' },
+    { port: 8501, process: 'streamlit', protocol: 'tcp', source: 'ss -tlnp' },
+    { port: 5173, process: 'vite', protocol: 'tcp', source: 'ss -tlnp' },
+  ],
+  [sessionKey('acc-alice', 'eval-t4')]: [
+    { port: 8000, process: 'uvicorn', protocol: 'tcp', source: 'ss -tlnp' },
+  ],
+  [sessionKey('acc-bob', 'gradio-l4')]: [
+    { port: 7860, process: 'python3 (gradio)', protocol: 'tcp', source: 'ss -tlnp' },
+  ],
+};
+
+function addFilesToTree(entries: FileEntry[], targetDir: string, newEntries: FileEntry[]): FileEntry[] {
+  if (targetDir === '/content') {
+    const existingNames = new Set(newEntries.map((e) => e.name));
+    return [...entries.filter((e) => !existingNames.has(e.name)), ...newEntries];
+  }
+  return entries.map((entry) => {
+    if (entry.type !== 'directory') return entry;
+    if (entry.path === targetDir) {
+      const children = entry.children ?? [];
+      const existingNames = new Set(newEntries.map((e) => e.name));
+      return {
+        ...entry,
+        children: [...children.filter((c) => !existingNames.has(c.name)), ...newEntries],
+      };
+    }
+    if (targetDir.startsWith(`${entry.path}/`) && entry.children) {
+      return { ...entry, children: addFilesToTree(entry.children, targetDir, newEntries) };
+    }
+    return entry;
+  });
+}
+
+function removeFileFromTree(entries: FileEntry[], targetPath: string): FileEntry[] {
+  return entries
+    .filter((e) => e.path !== targetPath)
+    .map((e) => (e.children ? { ...e, children: removeFileFromTree(e.children, targetPath) } : e));
+}
+
+function collectLoadedChildren(entries: FileEntry[], out = new Map<string, FileEntry[]>()) {
+  for (const entry of entries) {
+    if (entry.type === 'directory' && entry.children) {
+      out.set(entry.path, entry.children);
+      collectLoadedChildren(entry.children, out);
+    }
+  }
+  return out;
+}
+
+function normalizeEntries(entries: FileEntry[], loadedChildren: Map<string, FileEntry[]>): FileEntry[] {
+  return [...entries]
+    .map((entry) => {
+      const isDir = entry.type === 'directory';
+      return {
+        ...entry,
+        isDriveRoot: entry.path === '/content/drive',
+        children: isDir ? (entry.children ?? loadedChildren.get(entry.path)) : undefined,
+      };
+    })
+    .sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+}
+
+function mergeDirChildren(existing: FileEntry[], dirPath: string, incoming: FileEntry[]): FileEntry[] {
+  const loadedChildren = collectLoadedChildren(existing);
+  const normalized = normalizeEntries(incoming, loadedChildren);
+  if (dirPath === '/content') {
+    return normalized;
+  }
+  return existing.map((entry) => {
+    if (entry.type !== 'directory') return entry;
+    if (entry.path === dirPath) {
+      return { ...entry, children: normalized };
+    }
+    if (dirPath.startsWith(`${entry.path}/`) && entry.children) {
+      return { ...entry, children: mergeDirChildren(entry.children, dirPath, incoming) };
+    }
+    return entry;
+  });
+}
+
+interface UploadProgress {
+  id: string;
+  fileName: string;
+  targetDir: string;
+  percent: number;
+}
+
+interface DemoContextValue {
+  isLiveMode: boolean;
+  apiClient: ApiClient | null;
+  accounts: Account[];
+  browserProfiles: BrowserProfile[];
+  activeAccountId: string;
+  activeSessionName: string;
+  activeAccount: Account | undefined;
+  activeSession: SessionInfo | undefined;
+  terminals: TerminalInfo[];
+  forwards: ForwardRule[];
+  detectedPorts: DetectedPort[];
+  fileTree: FileEntry[];
+  telemetry: TelemetrySnapshot;
+  uploads: UploadProgress[];
+  settings: AppSettings;
+  mountJob: DriveMountJob | null;
+  toasts: ToastMessage[];
+  selectSession: (accountId: string, sessionName: string) => void;
+  addAccount: (email: string, importedFrom?: string) => Account;
+  reloadLiveState: () => Promise<void>;
+  removeAccount: (accountId: string) => void;
+  refreshUsage: (accountId?: string) => void;
+  createSession: (accountId: string, name: string, accelerator: Accelerator, highMem: boolean) => void;
+  stopSession: (accountId: string, sessionName: string) => void;
+  restartKernel: (accountId: string, sessionName: string) => void;
+  startDriveMount: (accountId: string, sessionName: string, mountPath?: string) => void;
+  confirmDriveMount: () => void;
+  switchMountBrowserMode: (mode: 'electron' | 'chrome') => void;
+  closeDriveMountModal: () => void;
+  createTerminal: (accountId: string, sessionName: string) => Promise<TerminalInfo | null>;
+  terminateTerminal: (terminalId: string) => void;
+  simulateTerminalReconnect: (terminalId: string) => void;
+  forwardPort: (remotePort: number, localPort?: number, bindAddress?: '127.0.0.1' | '0.0.0.0', label?: string) => Promise<boolean>;
+  unforwardPort: (forwardId: string) => void;
+  togglePortBind: (forwardId: string) => void;
+  addDetectedPort: (port: number, process: string) => void;
+  loadDir: (dirPath: string) => Promise<void>;
+  uploadFiles: (targetDir: string, files: Array<{ name: string; size: number }>, rawFiles?: File[]) => void;
+  deleteFile: (path: string) => void;
+  refreshFiles: () => void;
+  updateSettings: (next: Partial<AppSettings>) => void;
+  pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
+  dismissToast: (id: string) => void;
+}
+
+const DemoContext = createContext<DemoContextValue | null>(null);
+
+export function DemoProvider({ children }: { children: React.ReactNode }) {
+  const isDesktopInitial = typeof window !== 'undefined' && Boolean(window.colabDesktop);
+  const [apiClient, setApiClient] = useState<ApiClient | null>(null);
+  const apiClientRef = useRef<ApiClient | null>(null);
+  apiClientRef.current = apiClient;
+  const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>(
+    isDesktopInitial ? [] : INITIAL_BROWSER_PROFILES,
+  );
+  const [accounts, setAccounts] = useState<Account[]>(
+    isDesktopInitial ? [] : INITIAL_ACCOUNTS,
+  );
+  const [activeAccountId, setActiveAccountId] = useState(isDesktopInitial ? '' : 'acc-alice');
+  const [activeSessionName, setActiveSessionName] = useState(isDesktopInitial ? '' : 'train-a100');
+  const [terminals, setTerminals] = useState<TerminalInfo[]>(
+    isDesktopInitial ? [] : INITIAL_TERMINALS,
+  );
+  const [forwards, setForwards] = useState<ForwardRule[]>(
+    isDesktopInitial ? [] : INITIAL_FORWARDS,
+  );
+  const [detectedBySession, setDetectedBySession] = useState<Record<string, DetectedPort[]>>(
+    isDesktopInitial ? {} : INITIAL_DETECTED_PORTS,
+  );
+  const [filesBySession, setFilesBySession] = useState<Record<string, FileEntry[]>>(() =>
+    isDesktopInitial
+      ? {}
+      : {
+          [sessionKey('acc-alice', 'train-a100')]: makeBaseFiles(true),
+          [sessionKey('acc-alice', 'eval-t4')]: makeBaseFiles(false),
+          [sessionKey('acc-bob', 'gradio-l4')]: makeBaseFiles(true),
+        },
+  );
+  const [uploads, setUploads] = useState<UploadProgress[]>([]);
+  const [mountJob, setMountJob] = useState<DriveMountJob | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [settings, setSettings] = useState<AppSettings>({
+    proxyUrl: '',
+    colabBinaryPath: '',
+    defaultMountPath: '/content/drive',
+    autoForwardPorts: false,
+    authBrowserMode: 'chrome',
+  });
+
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({
+    cpuPercent: 38,
+    memUsedGB: 24.6,
+    memTotalGB: 83.5,
+    gpuAvailable: true,
+    gpuName: 'NVIDIA A100-SXM4-40GB',
+    gpuUtilPercent: 72,
+    gpuMemUsedMB: 26840,
+    gpuMemTotalMB: 40960,
+    diskUsedGB: 48.2,
+    diskTotalGB: 166.8,
+    localTxKBps: 1180,
+    localRxKBps: 4860,
+    colabOnline: true,
+    colabLatencyMs: 39,
+    proxyActive: true,
+  });
+
+  const idCounter = useRef(100);
+  const nextId = (prefix: string) => `${prefix}-${idCounter.current++}`;
+
+  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const activeAccount = useMemo(
+    () => accounts.find((a) => a.id === activeAccountId) ?? accounts[0],
+    [accounts, activeAccountId],
+  );
+
+  const activeSession = useMemo(
+    () => activeAccount?.sessions.find((s) => s.name === activeSessionName) ?? activeAccount?.sessions[0],
+    [activeAccount, activeSessionName],
+  );
+
+  const currentKey = activeAccount && activeSession ? sessionKey(activeAccount.id, activeSession.name) : '';
+
+  const isLiveMode = apiClient !== null;
+
+  const reloadLiveStateWith = useCallback(async (client: ApiClient) => {
+    const [rawAccts, cfg, profiles, liveTerms] = await Promise.all([
+      client.listAccounts(),
+      client.getSettings().catch(() => null),
+      client.listBrowserProfiles().catch(() => [] as BrowserProfile[]),
+      client.listTerminals().catch(() => [] as TerminalInfo[]),
+    ]);
+    const palette = ['#f59e0b', '#2dd4bf', '#38bdf8', '#a78bfa', '#fb7185'];
+    const hydrated: Account[] = await Promise.all(
+      rawAccts.map(async (a, idx) => {
+        const [sessions, usage] = await Promise.all([
+          client.listSessions(a.id).catch(() => [] as SessionInfo[]),
+          client.getUsage(a.id, false).catch(() => ({
+            paidComputeUnitsBalance: 0,
+            consumptionRateHourly: 0,
+            assignmentsCount: 0,
+            fetchedAt: new Date().toISOString(),
+          })),
+        ]);
+        const initials = (a.displayName || a.email)
+          .split(/[\s._@-]+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((w) => w[0])
+          .join('')
+          .toUpperCase();
+        return {
+          ...a,
+          initials: initials || 'GC',
+          avatarColor: palette[idx % palette.length],
+          usage,
+          sessions,
+        };
+      }),
+    );
+    setAccounts(hydrated);
+    if (cfg) setSettings(cfg);
+    setBrowserProfiles(profiles);
+    setTerminals((prev) => {
+      const seqById = new Map(prev.map((t) => [t.id, t.reconnectSeq]));
+      return liveTerms.map((t) => {
+        const seq = seqById.get(t.id);
+        return seq !== undefined ? { ...t, reconnectSeq: seq } : t;
+      });
+    });
+    if (hydrated.length > 0) {
+      setActiveAccountId((prev) => {
+        const nextAcct = hydrated.find((a) => a.id === prev) ?? hydrated[0];
+        const localSessions = nextAcct.sessions.filter((s) => !s.remoteOnly);
+        setActiveSessionName((prevSess) =>
+          localSessions.some((s) => s.name === prevSess) ? prevSess : (localSessions[0]?.name ?? ''),
+        );
+        return nextAcct.id;
+      });
+    } else {
+      setActiveAccountId('');
+      setActiveSessionName('');
+    }
+  }, []);
+
+  const reloadLiveState = useCallback(async () => {
+    if (!apiClient) return;
+    await reloadLiveStateWith(apiClient);
+  }, [apiClient, reloadLiveStateWith]);
+
+  // Attach to live Go backend automatically when running inside Electron (or with ?api=...)
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const cfg = await getPlatformBridge().getBackendConfig();
+      if (!cfg || cancelled) return;
+      const client = new ApiClient(cfg);
+      try {
+        await client.health();
+        if (cancelled) return;
+        setApiClient(client);
+        await reloadLiveStateWith(client);
+      } catch {
+        // Stay in standalone Demo mode if backend is unreachable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadLiveStateWith]);
+
+  // SSE event stream in live mode
+  useEffect(() => {
+    if (!apiClient) return;
+    return apiClient.subscribeEvents((type, data) => {
+      const payload = (data ?? {}) as Record<string, string>;
+      if (type === 'drive_mount_log' && payload.line) {
+        setMountJob((prev) =>
+          prev && prev.jobId === payload.mountJobId
+            ? { ...prev, logs: [...prev.logs, payload.line] }
+            : prev,
+        );
+      } else if (type === 'drive_auth_required') {
+        const job: DriveMountJob = {
+          jobId: payload.mountJobId,
+          accountId: payload.accountId,
+          sessionName: payload.sessionName,
+          email: payload.email,
+          mountPath: payload.mountPath || '/content/drive',
+          authUrl: payload.authUrl,
+          stage: 'auth_required',
+          browserMode: 'chrome',
+          browser: payload.browser || undefined,
+          browserProfileDirectory: payload.browserProfileDirectory || undefined,
+          logs: [`已拦截授权链接，正在用原生 Chrome 打开…`],
+        };
+        setMountJob((prev) => ({
+          ...job,
+          logs: [...(prev?.logs ?? []), ...job.logs],
+        }));
+        void getPlatformBridge().openAuthWindow({
+          accountId: payload.accountId,
+          url: payload.authUrl,
+          mode: 'chrome',
+          browser: payload.browser || undefined,
+          profileDirectory: payload.browserProfileDirectory || undefined,
+        });
+      } else if (type === 'drive_mounted') {
+        setMountJob((prev) =>
+          prev && prev.jobId === payload.mountJobId
+            ? { ...prev, stage: 'mounted', logs: [...prev.logs, `Mounted at ${payload.mountPath}`] }
+            : prev,
+        );
+        void reloadLiveStateWith(apiClient);
+        if (payload.accountId && payload.sessionName) {
+          const mountedKey = sessionKey(payload.accountId, payload.sessionName);
+          void apiClient
+            .listFiles(payload.accountId, payload.sessionName, '/content')
+            .then((entries) => {
+              setFilesBySession((prev) => ({
+                ...prev,
+                [mountedKey]: mergeDirChildren(prev[mountedKey] ?? [], '/content', entries),
+              }));
+            })
+            .catch(() => {});
+        }
+        pushToast({ title: `Google Drive 已挂载至 ${payload.mountPath}`, tone: 'success' });
+      } else if (type === 'drive_mount_failed') {
+        setMountJob((prev) =>
+          prev && prev.jobId === payload.mountJobId
+            ? { ...prev, logs: [...prev.logs, `[error] ${payload.error}`] }
+            : prev,
+        );
+        pushToast({ title: 'Drive 挂载失败', detail: payload.error, tone: 'error' });
+      } else if (type === 'ports_updated' && Array.isArray((data as { detected?: DetectedPort[] }).detected)) {
+        const key = sessionKey(payload.accountId, payload.sessionName);
+        setDetectedBySession((prev) => ({
+          ...prev,
+          [key]: (data as { detected: DetectedPort[] }).detected,
+        }));
+      }
+    });
+  }, [apiClient, pushToast, reloadLiveStateWith, settings.authBrowserMode]);
+
+  // Live WebSocket telemetry + 60s usage poll (Mock ticker only in standalone Demo mode)
+  useEffect(() => {
+    if (apiClient) {
+      const probeActive = Boolean(activeAccount && activeSession && !activeSession.remoteOnly);
+      const wsUrl = apiClient.buildWsUrl(
+        '/api/ws/telemetry',
+        probeActive
+          ? { accountId: activeAccount!.id, session: activeSession!.name }
+          : { accountId: '', session: '' },
+      );
+      const ws = new WebSocket(wsUrl);
+      ws.onmessage = (evt) => {
+        try {
+          const snap = JSON.parse(evt.data as string) as TelemetrySnapshot & { detectedPorts?: DetectedPort[] };
+          setTelemetry(snap);
+          if (activeAccountId && activeSessionName && Array.isArray(snap.detectedPorts)) {
+            setDetectedBySession((prev) => ({
+              ...prev,
+              [sessionKey(activeAccountId, activeSessionName)]: snap.detectedPorts!,
+            }));
+          }
+        } catch {
+          // Ignore malformed frames
+        }
+      };
+      const usageTimer = window.setInterval(() => {
+        void reloadLiveStateWith(apiClient);
+      }, 60_000);
+      return () => {
+        ws.close();
+        window.clearInterval(usageTimer);
+      };
+    }
+
+    const computeBase = (acc?: SessionInfo): TelemetrySnapshot => {
+      const accel = acc?.accelerator ?? 'CPU';
+      const jitter = (range: number) => (Math.random() - 0.5) * range;
+      const isCpu = accel === 'CPU';
+      const isTpu = accel === 'V5E1' || accel === 'V6E1';
+      const gpuSpec: Record<string, [string, number, number]> = {
+        A100: ['NVIDIA A100-SXM4-40GB', 26840, 40960],
+        H100: ['NVIDIA H100-80GB-HBM3', 51200, 81559],
+        L4: ['NVIDIA L4', 14200, 23034],
+        G4: ['NVIDIA G4 Tensor', 18500, 32768],
+        T4: ['Tesla T4', 6820, 15360],
+      };
+      const [name, usedBase, total] = gpuSpec[accel] ?? ['', 0, 0];
+      return {
+        cpuPercent: Math.round(Math.min(96, Math.max(8, (isCpu ? 48 : 38) + jitter(14)))),
+        memUsedGB: Number(Math.max(4, (acc?.highMem ? 24.8 : 7.4) + jitter(1.6)).toFixed(1)),
+        memTotalGB: acc?.highMem ? 83.5 : 12.7,
+        gpuAvailable: !isCpu && !isTpu && Boolean(name),
+        gpuName: isTpu ? `TPU ${accel}` : name,
+        gpuUtilPercent: !isCpu && !isTpu ? Math.round(Math.min(99, Math.max(12, 72 + jitter(18)))) : 0,
+        gpuMemUsedMB: !isCpu && !isTpu ? Math.round(Math.min(total - 512, Math.max(512, usedBase + jitter(1800)))) : 0,
+        gpuMemTotalMB: total,
+        diskUsedGB: Number((48.2 + jitter(0.3)).toFixed(1)),
+        diskTotalGB: isCpu ? 107.7 : 166.8,
+        localTxKBps: Math.round(Math.max(80, 1220 + jitter(680))),
+        localRxKBps: Math.round(Math.max(140, 4800 + jitter(1400))),
+        colabOnline: true,
+        colabLatencyMs: Math.round(Math.max(18, 41 + jitter(18))),
+        proxyActive: Boolean(settings.proxyUrl.trim()),
+      };
+    };
+
+    setTelemetry(computeBase(activeSession));
+    const timer = window.setInterval(() => {
+      setTelemetry(computeBase(activeSession));
+    }, 2400);
+    return () => window.clearInterval(timer);
+  }, [apiClient, activeAccountId, activeSessionName, activeSession, reloadLiveStateWith, settings.proxyUrl]);
+
+  const selectSession = useCallback((accountId: string, sessionName: string) => {
+    setActiveAccountId(accountId);
+    setActiveSessionName(sessionName);
+  }, []);
+
+  const addAccount = useCallback(
+    (email: string, importedFrom?: string) => {
+      const cleanEmail = email.trim() || `user${idCounter.current}@gmail.com`;
+      const localPart = cleanEmail.split('@')[0] ?? 'User';
+      const displayName = localPart
+        .split(/[._-]/)
+        .filter(Boolean)
+        .map((p) => p[0].toUpperCase() + p.slice(1))
+        .join(' ');
+      const initials = displayName
+        .split(' ')
+        .slice(0, 2)
+        .map((w) => w[0])
+        .join('')
+        .toUpperCase();
+      const palette = ['#38bdf8', '#a78bfa', '#f59e0b', '#2dd4bf', '#fb7185'];
+      const acct: Account = {
+        id: nextId('acc'),
+        email: cleanEmail,
+        displayName: displayName || cleanEmail,
+        initials: initials || 'GC',
+        avatarColor: palette[idCounter.current % palette.length],
+        usage: {
+          paidComputeUnitsBalance: 100.0,
+          consumptionRateHourly: 0,
+          assignmentsCount: 0,
+          fetchedAt: new Date().toISOString(),
+        },
+        sessions: [],
+      };
+      setAccounts((prev) => [...prev, acct]);
+      pushToast({
+        title: `已接入账号 ${cleanEmail}`,
+        detail: importedFrom ? `已从 ${importedFrom} 导入 Google 域 Cookie 并完成隔离授权` : '已完成独立凭证隔离配置',
+        tone: 'success',
+      });
+      return acct;
+    },
+    [pushToast],
+  );
+
+  const removeAccount = useCallback(
+    (accountId: string) => {
+      if (apiClient) {
+        void apiClient
+          .deleteAccount(accountId)
+          .then(() => reloadLiveStateWith(apiClient))
+          .then(() =>
+            pushToast({ title: '已移除账号', detail: '对应的本地 adc.json 与 sessions.json 已清理', tone: 'info' }),
+          )
+          .catch((err) => pushToast({ title: '移除账号失败', detail: String(err), tone: 'error' }));
+        return;
+      }
+      setAccounts((prev) => prev.filter((a) => a.id !== accountId));
+      setTerminals((prev) => prev.filter((t) => t.accountId !== accountId));
+      setForwards((prev) => prev.filter((f) => f.accountId !== accountId));
+      pushToast({ title: '已移除账号', detail: '对应的本地 adc.json 与 sessions.json 已清理', tone: 'info' });
+    },
+    [apiClient, pushToast, reloadLiveStateWith],
+  );
+
+  const refreshUsage = useCallback(
+    (accountId?: string) => {
+      if (apiClient) {
+        const ids = accountId ? [accountId] : accounts.map((a) => a.id);
+        void Promise.all(ids.map((id) => apiClient.getUsage(id, true).catch(() => null)))
+          .then(() => reloadLiveStateWith(apiClient))
+          .then(() => pushToast({ title: 'Compute Units 额度已刷新', tone: 'info' }));
+        return;
+      }
+      setAccounts((prev) =>
+        prev.map((acct) => {
+          if (accountId && acct.id !== accountId) return acct;
+          const activeRate = acct.sessions.reduce((sum, s) => sum + ACCELERATOR_BURN_RATE[s.accelerator], 0);
+          return {
+            ...acct,
+            usage: {
+              ...acct.usage,
+              paidComputeUnitsBalance: Math.max(0, Number((acct.usage.paidComputeUnitsBalance - activeRate / 3600 * 60).toFixed(2))),
+              consumptionRateHourly: Number(activeRate.toFixed(2)),
+              assignmentsCount: acct.sessions.length,
+              fetchedAt: new Date().toISOString(),
+            },
+          };
+        }),
+      );
+      pushToast({ title: 'Compute Units 额度已刷新', tone: 'info' });
+    },
+    [accounts, apiClient, pushToast, reloadLiveStateWith],
+  );
+
+  const createSession = useCallback(
+    (accountId: string, name: string, accelerator: Accelerator, highMem: boolean) => {
+      const cleanName = name.trim() || `${accelerator.toLowerCase()}-${Math.floor(Math.random() * 90 + 10)}`;
+      if (apiClient) {
+        pushToast({ title: `正在申请会话 ${cleanName}…`, detail: `${accelerator}${highMem ? ' · High-RAM' : ''}`, tone: 'info' });
+        void apiClient
+          .createSession(accountId, cleanName, accelerator, highMem)
+          .then(async (s) => {
+            await reloadLiveStateWith(apiClient);
+            setActiveAccountId(accountId);
+            setActiveSessionName(s.name);
+            pushToast({ title: `会话 ${s.name} 已就绪`, tone: 'success' });
+          })
+          .catch((err) => pushToast({ title: `申请会话失败：${cleanName}`, detail: String(err), tone: 'error' }));
+        return;
+      }
+      const newSession: SessionInfo = {
+        name: cleanName,
+        accountId,
+        accelerator,
+        highMem,
+        status: 'running',
+        driveMounted: false,
+        mountPath: settings.defaultMountPath || '/content/drive',
+        uptimeMinutes: 0,
+        webUrl: 'https://colab.research.google.com/notebooks/empty.ipynb',
+      };
+      setAccounts((prev) =>
+        prev.map((a) => {
+          if (a.id !== accountId) return a;
+          const sessions = [...a.sessions, newSession];
+          const rate = sessions.reduce((sum, s) => sum + ACCELERATOR_BURN_RATE[s.accelerator], 0);
+          return {
+            ...a,
+            sessions,
+            usage: { ...a.usage, consumptionRateHourly: Number(rate.toFixed(2)), assignmentsCount: sessions.length },
+          };
+        }),
+      );
+      setFilesBySession((prev) => ({
+        ...prev,
+        [sessionKey(accountId, cleanName)]: makeBaseFiles(false),
+      }));
+      setDetectedBySession((prev) => ({
+        ...prev,
+        [sessionKey(accountId, cleanName)]: [],
+      }));
+      setActiveAccountId(accountId);
+      setActiveSessionName(cleanName);
+      pushToast({
+        title: `会话 ${cleanName} 已就绪`,
+        detail: `${accelerator}${highMem ? ' · High-RAM' : ''} · Compute Units 消耗速率已更新`,
+        tone: 'success',
+      });
+    },
+    [apiClient, pushToast, reloadLiveStateWith, settings.defaultMountPath],
+  );
+
+  const stopSession = useCallback(
+    (accountId: string, sessionName: string) => {
+      if (apiClient) {
+        void apiClient
+          .stopSession(accountId, sessionName)
+          .then(async () => {
+            await reloadLiveStateWith(apiClient);
+            pushToast({ title: `已停止会话 ${sessionName}`, tone: 'info' });
+          })
+          .catch((err) => pushToast({ title: `停止会话失败`, detail: String(err), tone: 'error' }));
+        return;
+      }
+      setAccounts((prev) =>
+        prev.map((a) => {
+          if (a.id !== accountId) return a;
+          const sessions = a.sessions.filter((s) => s.name !== sessionName);
+          const rate = sessions.reduce((sum, s) => sum + ACCELERATOR_BURN_RATE[s.accelerator], 0);
+          return {
+            ...a,
+            sessions,
+            usage: { ...a.usage, consumptionRateHourly: Number(rate.toFixed(2)), assignmentsCount: sessions.length },
+          };
+        }),
+      );
+      setTerminals((prev) => prev.filter((t) => !(t.accountId === accountId && t.sessionName === sessionName)));
+      setForwards((prev) => prev.filter((f) => !(f.accountId === accountId && f.sessionName === sessionName)));
+      pushToast({ title: `已停止会话 ${sessionName}`, detail: 'SSH 复用通道与本地端口转发已释放', tone: 'info' });
+    },
+    [apiClient, pushToast, reloadLiveStateWith],
+  );
+
+  const restartKernel = useCallback(
+    (accountId: string, sessionName: string) => {
+      if (apiClient) {
+        void apiClient
+          .restartKernel(accountId, sessionName)
+          .then(() => pushToast({ title: `已重启内核：${sessionName}`, tone: 'success' }))
+          .catch((err) => pushToast({ title: `重启内核失败`, detail: String(err), tone: 'error' }));
+        return;
+      }
+      pushToast({ title: `正在重启内核：${sessionName}`, detail: '已发送 colab restart-kernel 指令', tone: 'warning' });
+    },
+    [apiClient, pushToast],
+  );
+
+  const startDriveMount = useCallback(
+    (accountId: string, sessionName: string, mountPath?: string) => {
+      const acct = accounts.find((a) => a.id === accountId);
+      if (!acct) return;
+      const targetPath = mountPath || settings.defaultMountPath || '/content/drive';
+      if (apiClient) {
+        void apiClient
+          .startDriveMount(accountId, sessionName, targetPath)
+          .then(({ mountJobId }) => {
+            setMountJob({
+              jobId: mountJobId,
+              accountId,
+              sessionName,
+              email: acct.email,
+              mountPath: targetPath,
+              authUrl: '',
+              stage: 'connecting',
+              browserMode: 'chrome',
+              browser: acct.browser,
+              browserProfileDirectory: acct.browserProfileDirectory,
+              logs: [`$ colab --auth=adc drivemount -s ${sessionName} ${targetPath}`],
+            });
+          })
+          .catch((err) => pushToast({ title: '启动挂载失败', detail: String(err), tone: 'error' }));
+        return;
+      }
+      const job: DriveMountJob = {
+        jobId: nextId('mount'),
+        accountId,
+        sessionName,
+        email: acct.email,
+        mountPath: targetPath,
+        authUrl: `https://accounts.google.com/o/oauth2/auth?login_hint=${encodeURIComponent(acct.email)}&scope=drive`,
+        stage: 'auth_required',
+        browserMode: 'chrome',
+        browser: acct.browser,
+        browserProfileDirectory: acct.browserProfileDirectory,
+        logs: [
+          `$ colab --auth=adc --config accounts/${accountId}/sessions.json drivemount -s ${sessionName} ${targetPath}`,
+          `[colab] Mounting Google Drive to '${targetPath}' on ${sessionName}...`,
+          '[colab] Intercepted Drive Auth Request (authType=dfs_ephemeral).',
+          `[colab] REQUIRED: Google Drive Authorization needed for ${acct.email}.`,
+          '[colab] 已拦截授权链接，准备在原生 Chrome 对应账号窗口中打开…',
+        ],
+      };
+      setMountJob(job);
+    },
+    [accounts, apiClient, pushToast, settings.defaultMountPath],
+  );
+
+  const switchMountBrowserMode = useCallback((mode: 'electron' | 'chrome') => {
+    setMountJob((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        browserMode: mode,
+        logs: [
+          ...prev.logs,
+          mode === 'chrome'
+            ? `[desktop] 已切换独立外部 Chrome 配置: browser-profile/`
+            : `[desktop] 已切换 Electron 隔离分区: persist:account-${prev.accountId}`,
+        ],
+      };
+    });
+  }, []);
+
+  const confirmDriveMount = useCallback(() => {
+    if (!mountJob) return;
+    const job = mountJob;
+    if (apiClient) {
+      setMountJob({
+        ...job,
+        stage: 'propagating',
+        logs: [...job.logs, '[colab] 正在继续凭证传递 (dryrun=false)...'],
+      });
+      void apiClient
+        .confirmDriveMount(job.jobId)
+        .catch((err) => pushToast({ title: '确认挂载失败', detail: String(err), tone: 'error' }));
+      return;
+    }
+    setMountJob({
+      ...job,
+      stage: 'propagating',
+      logs: [...job.logs, '[colab] Authorizing VM (dryrun=false)...', '[colab] Credentials propagated. Resuming mount...'],
+    });
+    window.setTimeout(() => {
+      setAccounts((prev) =>
+        prev.map((a) =>
+          a.id !== job.accountId
+            ? a
+            : {
+                ...a,
+                sessions: a.sessions.map((s) =>
+                  s.name === job.sessionName ? { ...s, driveMounted: true, mountPath: job.mountPath } : s,
+                ),
+              },
+        ),
+      );
+      setFilesBySession((prev) => {
+        const key = sessionKey(job.accountId, job.sessionName);
+        const existing = prev[key] ?? makeBaseFiles(false);
+        if (existing.some((e) => e.path === '/content/drive')) return prev;
+        return { ...prev, [key]: makeBaseFiles(true) };
+      });
+      setMountJob((prev) =>
+        prev && prev.jobId === job.jobId
+          ? { ...prev, stage: 'mounted', logs: [...prev.logs, `Mounted at ${job.mountPath}`] }
+          : prev,
+      );
+      pushToast({
+        title: `Google Drive 已挂载至 ${job.mountPath}`,
+        detail: `${job.email} / ${job.sessionName} · 文件树已自动刷新`,
+        tone: 'success',
+      });
+    }, 650);
+  }, [apiClient, mountJob, pushToast]);
+
+  const closeDriveMountModal = useCallback(() => setMountJob(null), []);
+
+  // Load root directory and active port forwards whenever active session changes in Live Mode
+  useEffect(() => {
+    if (!apiClient || !activeAccount || !activeSession || activeSession.remoteOnly) return;
+    const acctId = activeAccount.id;
+    const sessName = activeSession.name;
+    const key = sessionKey(acctId, sessName);
+    let cancelled = false;
+
+    void apiClient
+      .listFiles(acctId, sessName, '/content')
+      .then((entries) => {
+        if (cancelled) return;
+        setFilesBySession((prev) => ({
+          ...prev,
+          [key]: mergeDirChildren(prev[key] ?? [], '/content', entries),
+        }));
+      })
+      .catch(() => {});
+
+    void apiClient
+      .listPorts(acctId, sessName)
+      .then(({ forwards: liveRules, detected }) => {
+        if (cancelled) return;
+        setForwards((prev) => [
+          ...liveRules,
+          ...prev.filter((f) => !(f.accountId === acctId && f.sessionName === sessName)),
+        ]);
+        setDetectedBySession((prev) => ({ ...prev, [key]: detected }));
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiClient, activeAccount?.id, activeSession?.name, activeSession?.remoteOnly]);
+
+  const loadDir = useCallback(
+    async (dirPath: string) => {
+      const client = apiClientRef.current;
+      if (!client || !activeAccount || !activeSession || activeSession.remoteOnly) return;
+      const key = sessionKey(activeAccount.id, activeSession.name);
+      try {
+        const entries = await client.listFiles(activeAccount.id, activeSession.name, dirPath);
+        setFilesBySession((prev) => ({
+          ...prev,
+          [key]: mergeDirChildren(prev[key] ?? [], dirPath, entries),
+        }));
+      } catch (err) {
+        pushToast({ title: `加载目录失败：${dirPath}`, detail: String(err), tone: 'error' });
+      }
+    },
+    [activeAccount, activeSession, pushToast],
+  );
+
+  const createTerminal = useCallback(
+    async (accountId: string, sessionName: string): Promise<TerminalInfo | null> => {
+      const client = apiClientRef.current;
+      if (client) {
+        pushToast({
+          title: `正在连接 ${sessionName} SSH 终端…`,
+          detail: '首次连接需完成 SSH 握手，请稍候',
+          tone: 'info',
+        });
+        try {
+          const term = await client.createTerminal(accountId, sessionName, 120, 32);
+          setTerminals((prev) => [...prev.filter((t) => t.id !== term.id), term]);
+          pushToast({
+            title: `终端已连接：${sessionName}`,
+            detail: '复用 SSH 通道 · 256 KB 环形缓冲已启用',
+            tone: 'success',
+          });
+          return term;
+        } catch (err) {
+          pushToast({
+            title: `打开终端失败：${sessionName}`,
+            detail: String(err),
+            tone: 'error',
+          });
+          return null;
+        }
+      }
+      if (isDesktopInitial) {
+        pushToast({
+          title: '本地 Go 后端尚未就绪',
+          detail: '请稍候 1 秒后重试打开终端',
+          tone: 'warning',
+        });
+        return null;
+      }
+      const term: TerminalInfo = {
+        id: nextId('term'),
+        accountId,
+        sessionName,
+        title: `${sessionName} (bash)`,
+        status: 'connected',
+        bufferBytes: 1240,
+        maxBufferBytes: 262144,
+      };
+      setTerminals((prev) => [...prev, term]);
+      pushToast({ title: `已新建终端：${sessionName}`, detail: '复用现有 SSH 多路连接，避免 HTTP 429', tone: 'info' });
+      return term;
+    },
+    [isDesktopInitial, pushToast],
+  );
+
+  const terminateTerminal = useCallback(
+    (terminalId: string) => {
+      const client = apiClientRef.current;
+      if (client) {
+        void client
+          .terminateTerminal(terminalId)
+          .catch((err) => pushToast({ title: '终止终端失败', detail: String(err), tone: 'error' }));
+      }
+      setTerminals((prev) => prev.filter((t) => t.id !== terminalId));
+      pushToast({ title: '已终止远端终端进程', tone: 'info' });
+    },
+    [pushToast],
+  );
+
+  const simulateTerminalReconnect = useCallback(
+    (terminalId: string) => {
+      const client = apiClientRef.current;
+      if (client) {
+        setTerminals((prev) =>
+          prev.map((t) =>
+            t.id === terminalId
+              ? { ...t, status: 'reconnecting', reconnectSeq: (t.reconnectSeq ?? 0) + 1 }
+              : t,
+          ),
+        );
+        pushToast({ title: '正在重连终端…', detail: '将从后端 256 KB 环形缓冲区回放输出', tone: 'info' });
+        return;
+      }
+      if (isDesktopInitial) return;
+      setTerminals((prev) => prev.map((t) => (t.id === terminalId ? { ...t, status: 'reconnecting' } : t)));
+      window.setTimeout(() => {
+        setTerminals((prev) => prev.map((t) => (t.id === terminalId ? { ...t, status: 'connected' } : t)));
+        pushToast({ title: '终端已无缝重连', detail: '已从 256 KB 环形缓冲区回放输出', tone: 'success' });
+      }, 700);
+    },
+    [isDesktopInitial, pushToast],
+  );
+
+  const forwardPort = useCallback(
+    async (
+      remotePort: number,
+      localPort?: number,
+      bindAddress: '127.0.0.1' | '0.0.0.0' = '127.0.0.1',
+      label?: string,
+    ): Promise<boolean> => {
+      if (!activeAccount || !activeSession) return false;
+      const client = apiClientRef.current;
+      if (client) {
+        try {
+          const rule = await client.forwardPort(activeAccount.id, activeSession.name, {
+            remotePort,
+            localPort,
+            bindAddress,
+            label,
+          });
+          setForwards((prev) => [rule, ...prev.filter((f) => f.id !== rule.id)]);
+          pushToast({
+            title: `端口 ${remotePort} 已转发至 ${rule.bindAddress}:${rule.localPort}`,
+            detail: '复用当前 SSH 连接动态透传',
+            tone: 'success',
+          });
+          return true;
+        } catch (err) {
+          pushToast({ title: `端口 ${remotePort} 转发失败`, detail: String(err), tone: 'error' });
+          return false;
+        }
+      }
+      if (isDesktopInitial) return false;
+      const desired = localPort && localPort > 0 ? localPort : remotePort;
+      const usedPorts = new Set(forwards.map((f) => f.localPort));
+      if (localPort && usedPorts.has(localPort)) {
+        pushToast({ title: `本地端口 ${localPort} 已被占用`, detail: '请指定其他端口或留空自动顺延', tone: 'error' });
+        return false;
+      }
+      let chosenLocal = desired;
+      while (usedPorts.has(chosenLocal)) {
+        chosenLocal += 1;
+      }
+      const rule: ForwardRule = {
+        id: nextId('fwd'),
+        accountId: activeAccount.id,
+        sessionName: activeSession.name,
+        remotePort,
+        localPort: chosenLocal,
+        bindAddress,
+        label: label || `port-${remotePort}`,
+        status: 'active',
+      };
+      setForwards((prev) => [rule, ...prev]);
+      pushToast({
+        title: `端口 ${remotePort} 已转发至 ${bindAddress}:${chosenLocal}`,
+        detail: chosenLocal !== desired ? `原端口 ${desired} 占用，已自动顺延` : '复用当前 SSH 连接动态透传',
+        tone: 'success',
+      });
+      return true;
+    },
+    [activeAccount, activeSession, forwards, isDesktopInitial, pushToast],
+  );
+
+  const unforwardPort = useCallback(
+    (forwardId: string) => {
+      const client = apiClientRef.current;
+      if (client) {
+        const rule = forwards.find((f) => f.id === forwardId);
+        if (rule) {
+          void client
+            .unforwardPort(rule.accountId, rule.sessionName, forwardId)
+            .catch((err) => pushToast({ title: '停止端口转发失败', detail: String(err), tone: 'error' }));
+        }
+      }
+      setForwards((prev) => prev.filter((f) => f.id !== forwardId));
+      pushToast({ title: '已停止端口转发', tone: 'info' });
+    },
+    [forwards, pushToast],
+  );
+
+  const togglePortBind = useCallback(
+    (forwardId: string) => {
+      const client = apiClientRef.current;
+      if (client) {
+        void client
+          .togglePortBind(forwardId)
+          .then((updated) => {
+            setForwards((prev) => prev.map((f) => (f.id === forwardId ? updated : f)));
+          })
+          .catch((err) => pushToast({ title: '切换绑定地址失败', detail: String(err), tone: 'error' }));
+        return;
+      }
+      if (isDesktopInitial) return;
+      setForwards((prev) =>
+        prev.map((f) => (f.id === forwardId ? { ...f, bindAddress: f.bindAddress === '127.0.0.1' ? '0.0.0.0' : '127.0.0.1' } : f)),
+      );
+    },
+    [isDesktopInitial, pushToast],
+  );
+
+  const addDetectedPort = useCallback(
+    (port: number, process: string) => {
+      if (!currentKey) return;
+      setDetectedBySession((prev) => {
+        const list = prev[currentKey] ?? [];
+        if (list.some((p) => p.port === port)) return prev;
+        return { ...prev, [currentKey]: [{ port, process, protocol: 'tcp', source: 'ss -tlnp' }, ...list] };
+      });
+      pushToast({ title: `发现新监听端口 ${port} (${process})`, detail: '可在端口转发面板一键映射到本地', tone: 'info' });
+    },
+    [currentKey, pushToast],
+  );
+
+  const uploadFiles = useCallback(
+    (targetDir: string, files: Array<{ name: string; size: number }>, rawFiles?: File[]) => {
+      const client = apiClientRef.current;
+      if (client && activeAccount && activeSession && rawFiles && rawFiles.length > 0) {
+        rawFiles.forEach((file) => {
+          const uid = nextId('up');
+          setUploads((prev) => [...prev, { id: uid, fileName: file.name, targetDir, percent: 5 }]);
+          void client
+            .uploadFile(activeAccount.id, activeSession.name, targetDir, file, (percent) => {
+              setUploads((prev) => prev.map((u) => (u.id === uid ? { ...u, percent } : u)));
+            })
+            .then(() => {
+              setUploads((prev) => prev.filter((u) => u.id !== uid));
+              void loadDir(targetDir);
+              pushToast({ title: `已上传 ${file.name}`, detail: `目标目录：${targetDir}`, tone: 'success' });
+            })
+            .catch((err) => {
+              setUploads((prev) => prev.filter((u) => u.id !== uid));
+              pushToast({ title: `上传失败：${file.name}`, detail: String(err), tone: 'error' });
+            });
+        });
+        return;
+      }
+      if (isDesktopInitial || !currentKey || files.length === 0) return;
+      files.forEach((f) => {
+        const uid = nextId('up');
+        setUploads((prev) => [...prev, { id: uid, fileName: f.name, targetDir, percent: 18 }]);
+        const step1 = window.setTimeout(() => {
+          setUploads((prev) => prev.map((u) => (u.id === uid ? { ...u, percent: 64 } : u)));
+        }, 260);
+        const step2 = window.setTimeout(() => {
+          setUploads((prev) => prev.map((u) => (u.id === uid ? { ...u, percent: 100 } : u)));
+          const newEntry: FileEntry = {
+            name: f.name,
+            path: `${targetDir.replace(/\/$/, '')}/${f.name}`,
+            type: 'file',
+            size: f.size,
+            modifiedAt: '刚刚',
+          };
+          setFilesBySession((prev) => ({
+            ...prev,
+            [currentKey]: addFilesToTree(prev[currentKey] ?? [], targetDir, [newEntry]),
+          }));
+          window.setTimeout(() => {
+            setUploads((prev) => prev.filter((u) => u.id !== uid));
+          }, 420);
+          pushToast({ title: `已上传 ${f.name}`, detail: `目标目录：${targetDir}`, tone: 'success' });
+        }, 620);
+        return () => {
+          window.clearTimeout(step1);
+          window.clearTimeout(step2);
+        };
+      });
+    },
+    [activeAccount, activeSession, currentKey, isDesktopInitial, loadDir, pushToast],
+  );
+
+  const deleteFile = useCallback(
+    (targetPath: string) => {
+      if (!currentKey) return;
+      const client = apiClientRef.current;
+      if (client && activeAccount && activeSession) {
+        const parentDir = targetPath.slice(0, targetPath.lastIndexOf('/')) || '/content';
+        void client
+          .deleteFile(activeAccount.id, activeSession.name, targetPath)
+          .then(() => {
+            setFilesBySession((prev) => ({
+              ...prev,
+              [currentKey]: removeFileFromTree(prev[currentKey] ?? [], targetPath),
+            }));
+            void loadDir(parentDir);
+            pushToast({ title: '已删除远端文件', detail: targetPath, tone: 'info' });
+          })
+          .catch((err) => {
+            pushToast({ title: '删除文件失败', detail: String(err), tone: 'error' });
+          });
+        return;
+      }
+      if (isDesktopInitial) return;
+      setFilesBySession((prev) => ({
+        ...prev,
+        [currentKey]: removeFileFromTree(prev[currentKey] ?? [], targetPath),
+      }));
+      pushToast({ title: '已删除远端文件', detail: targetPath, tone: 'info' });
+    },
+    [activeAccount, activeSession, currentKey, isDesktopInitial, loadDir, pushToast],
+  );
+
+  const refreshFiles = useCallback(() => {
+    const client = apiClientRef.current;
+    if (client && activeAccount && activeSession && !activeSession.remoteOnly) {
+      void loadDir('/content').then(() => {
+        pushToast({ title: '文件树已同步', tone: 'info' });
+      });
+      return;
+    }
+    if (isDesktopInitial) return;
+    pushToast({ title: '文件树已同步', tone: 'info' });
+  }, [activeAccount, activeSession, isDesktopInitial, loadDir, pushToast]);
+
+  const updateSettings = useCallback(
+    (next: Partial<AppSettings>) => {
+      setSettings((prev) => {
+        const merged = { ...prev, ...next };
+        if (apiClient) {
+          void apiClient
+            .saveSettings(merged)
+            .catch((err) => pushToast({ title: '保存设置失败', detail: String(err), tone: 'error' }));
+        }
+        return merged;
+      });
+      pushToast({ title: '设置已保存', tone: 'success' });
+    },
+    [apiClient, pushToast],
+  );
+
+  const value: DemoContextValue = {
+    isLiveMode,
+    apiClient,
+    accounts,
+    browserProfiles,
+    activeAccountId: activeAccount?.id ?? '',
+    activeSessionName: activeSession?.name ?? '',
+    activeAccount,
+    activeSession,
+    terminals,
+    forwards,
+    detectedPorts: detectedBySession[currentKey] ?? [],
+    fileTree: filesBySession[currentKey] ?? [],
+    telemetry,
+    uploads,
+    settings,
+    mountJob,
+    toasts,
+    selectSession,
+    addAccount,
+    reloadLiveState,
+    removeAccount,
+    refreshUsage,
+    createSession,
+    stopSession,
+    restartKernel,
+    startDriveMount,
+    confirmDriveMount,
+    switchMountBrowserMode,
+    closeDriveMountModal,
+    createTerminal,
+    terminateTerminal,
+    simulateTerminalReconnect,
+    forwardPort,
+    unforwardPort,
+    togglePortBind,
+    addDetectedPort,
+    loadDir,
+    uploadFiles,
+    deleteFile,
+    refreshFiles,
+    updateSettings,
+    pushToast,
+    dismissToast,
+  };
+
+  return <DemoContext.Provider value={value}>{children}</DemoContext.Provider>;
+}
+
+export function useDemo() {
+  const ctx = useContext(DemoContext);
+  if (!ctx) throw new Error('useDemo must be used inside DemoProvider');
+  return ctx;
+}

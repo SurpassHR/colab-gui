@@ -1,0 +1,236 @@
+import path from 'node:path';
+import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
+import {
+  type CookieInput,
+  isAllowedAuthUrl,
+  launchChromeForAccount,
+  sanitizeChromeUserAgent,
+} from './authWindow';
+import { type BackendHandle, startLocalBackend } from './backendManager';
+
+// Enable native Wayland support on Linux (including Niri compositor)
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+  app.commandLine.appendSwitch('enable-features', 'UseOzonePlatform,WaylandWindowDecorations');
+}
+
+let backend: BackendHandle | null = null;
+let mainWindow: BrowserWindow | null = null;
+
+function partitionForAccount(accountId: string): string {
+  const safe = accountId.replace(/[^a-zA-Z0-9_-]/g, '');
+  return `persist:account-${safe || 'default'}`;
+}
+
+async function openAccountBrowserWindow(
+  accountId: string,
+  targetUrl: string,
+  captureOAuthCode: boolean,
+): Promise<{ completed: boolean; authCode?: string }> {
+  const sess = session.fromPartition(partitionForAccount(accountId));
+  const cleanUA = sanitizeChromeUserAgent(sess.getUserAgent());
+  sess.setUserAgent(cleanUA);
+
+  return new Promise((resolve) => {
+    const win = new BrowserWindow({
+      width: 560,
+      height: 740,
+      title: 'Google 账号隔离授权窗口',
+      backgroundColor: '#13161b',
+      webPreferences: {
+        session: sess,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    win.webContents.setUserAgent(cleanUA);
+
+    let settled = false;
+    const finish = (result: { completed: boolean; authCode?: string }) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    if (captureOAuthCode) {
+      win.webContents.on('did-finish-load', async () => {
+        const curUrl = win.webContents.getURL();
+        if (!curUrl.startsWith('https://sdk.cloud.google.com/applicationdefaultauthcode.html')) {
+          return;
+        }
+        try {
+          const code = (await win.webContents.executeJavaScript(
+            `(() => {
+              const q = new URLSearchParams(window.location.search).get('code');
+              if (q) return q;
+              const el = document.querySelector('input[readonly], textarea, code, pre');
+              return el ? (el.value || el.textContent || '').trim() : '';
+            })()`,
+          )) as string;
+          if (code && code.length > 8) {
+            finish({ completed: true, authCode: code.trim() });
+            win.close();
+          }
+        } catch {
+          // User can copy/paste manually
+        }
+      });
+    }
+
+    win.on('closed', () => finish({ completed: true }));
+    void win.loadURL(targetUrl);
+  });
+}
+
+function registerIPC() {
+  ipcMain.handle('colab:get-backend-config', () => {
+    if (!backend) throw new Error('Backend not ready');
+    return { apiBaseUrl: backend.apiBaseUrl, token: backend.token };
+  });
+
+  ipcMain.handle(
+    'colab:open-auth-window',
+    async (
+      _evt,
+      opts: {
+        accountId: string;
+        url: string;
+        mode?: 'electron' | 'chrome';
+        browser?: string;
+        profileDirectory?: string;
+      },
+    ) => {
+      if (!isAllowedAuthUrl(opts.url)) {
+        throw new Error(`Disallowed auth URL: ${opts.url}`);
+      }
+      if (opts.mode !== 'electron') {
+        const ok = launchChromeForAccount({
+          accountId: opts.accountId,
+          url: opts.url,
+          browser: opts.browser,
+          profileDirectory: opts.profileDirectory,
+        });
+        return { completed: ok, usedFallback: true };
+      }
+      const captureCode = opts.url.includes('applicationdefaultauthcode.html');
+      return openAccountBrowserWindow(opts.accountId, opts.url, captureCode);
+    },
+  );
+
+  ipcMain.handle(
+    'colab:open-colab-web',
+    async (
+      _evt,
+      opts: {
+        accountId: string;
+        url: string;
+        browser?: string;
+        profileDirectory?: string;
+      },
+    ) => {
+      if (!isAllowedAuthUrl(opts.url)) {
+        throw new Error(`Disallowed Colab URL: ${opts.url}`);
+      }
+      const launched = launchChromeForAccount({
+        accountId: opts.accountId,
+        url: opts.url,
+        browser: opts.browser,
+        profileDirectory: opts.profileDirectory,
+      });
+      if (!launched) {
+        await shell.openExternal(opts.url);
+      }
+    },
+  );
+
+  ipcMain.handle(
+    'colab:inject-browser-cookies',
+    async (_evt, opts: { accountId: string; cookies: CookieInput[] }) => {
+      const sess = session.fromPartition(partitionForAccount(opts.accountId));
+      let imported = 0;
+      for (const c of opts.cookies ?? []) {
+        try {
+          const isHostPrefixed = c.name.startsWith('__Host-');
+          const details: Electron.CookiesSetDetails = {
+            url: c.url,
+            name: c.name,
+            value: c.value,
+            path: isHostPrefixed ? '/' : c.path || '/',
+            secure: isHostPrefixed ? true : c.secure,
+            httpOnly: c.httpOnly,
+            expirationDate: c.expirationDate && c.expirationDate > 0 ? c.expirationDate : undefined,
+          };
+          if (!isHostPrefixed && c.domain) {
+            details.domain = c.domain;
+          }
+          await sess.cookies.set(details);
+          imported++;
+        } catch {
+          // Skip invalid cookies cleanly
+        }
+      }
+      await sess.cookies.flushStore();
+      return { imported };
+    },
+  );
+
+  ipcMain.handle('colab:open-external-url', async (_evt, rawUrl: string) => {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      await shell.openExternal(rawUrl);
+    }
+  });
+}
+
+async function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1400,
+    height: 860,
+    minWidth: 900,
+    minHeight: 560,
+    backgroundColor: '#13161b',
+    title: 'Colab GUI',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  const devUrl = process.env.COLAB_GUI_DEV_URL;
+  if (devUrl) {
+    await mainWindow.loadURL(devUrl);
+  } else {
+    const distHtml = path.resolve(__dirname, '../../frontend/dist/index.html');
+    await mainWindow.loadFile(distHtml);
+  }
+}
+
+app.whenReady().then(async () => {
+  await session.defaultSession.setProxy({ mode: 'direct' });
+  backend = await startLocalBackend();
+  registerIPC();
+  await createMainWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      void createMainWindow();
+    }
+  });
+});
+
+app.on('before-quit', async (e) => {
+  if (backend) {
+    e.preventDefault();
+    const b = backend;
+    backend = null;
+    await b.stop();
+    app.quit();
+  }
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});

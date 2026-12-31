@@ -1,0 +1,338 @@
+import { useEffect, useRef, useState } from 'react';
+import { Terminal as XTerm } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { RefreshCw, Terminal, Trash2 } from 'lucide-react';
+import { useDemo } from '../demo/mockStore';
+
+interface TerminalPanelProps {
+  terminalId: string;
+  onTerminated?: (terminalId: string) => void;
+  onOpenSessionTerminal?: (accountId: string, sessionName: string) => Promise<void> | void;
+}
+
+export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal }: TerminalPanelProps) {
+  const {
+    isLiveMode,
+    apiClient,
+    terminals,
+    accounts,
+    activeAccount,
+    activeSession,
+    simulateTerminalReconnect,
+    terminateTerminal,
+    addDetectedPort,
+  } = useDemo();
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<XTerm | null>(null);
+  const addPortRef = useRef(addDetectedPort);
+  addPortRef.current = addDetectedPort;
+
+  const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
+  const [opening, setOpening] = useState(false);
+
+  const info = terminals.find((t) => t.id === terminalId);
+  const acct = accounts.find((a) => a.id === info?.accountId);
+  const session = acct?.sessions.find((s) => s.name === info?.sessionName);
+  const reconnectSeq = info?.reconnectSeq ?? 0;
+
+  useEffect(() => {
+    const host = containerRef.current;
+    if (!host || !info) return;
+
+    const term = new XTerm({
+      cursorBlink: true,
+      fontSize: 12.5,
+      lineHeight: 1.35,
+      fontFamily: '"JetBrains Mono", "SF Mono", Menlo, Monaco, ui-monospace, monospace',
+      theme: {
+        background: '#101318',
+        foreground: '#dbe5f0',
+        cursor: '#f59e0b',
+        cursorAccent: '#101318',
+        selectionBackground: '#f59e0b44',
+        black: '#1a2029',
+        red: '#f87171',
+        green: '#2dd4bf',
+        yellow: '#fbbf24',
+        blue: '#60a5fa',
+        magenta: '#c084fc',
+        cyan: '#22d3ee',
+        white: '#e6edf3',
+        brightBlack: '#64748b',
+        brightGreen: '#5eead4',
+        brightYellow: '#fcd34d',
+      },
+    });
+    let disposed = false;
+    const safeFit = () => {
+      if (disposed || !host.isConnected || host.clientWidth < 40 || host.clientHeight < 40) return;
+      try {
+        fitAddon.fit();
+      } catch {
+        // Ignore transient dockview resize states
+      }
+    };
+
+    const fitAddon = new FitAddon();
+    term.loadAddon(fitAddon);
+    term.loadAddon(new WebLinksAddon());
+    term.open(host);
+    termRef.current = term;
+    const rafId = window.requestAnimationFrame(safeFit);
+
+    const sessionLabel = info?.sessionName ?? 'train-a100';
+    const gpuLabel = session?.accelerator ?? 'A100';
+
+    // Live Go backend WebSocket PTY bridge
+    if (isLiveMode && apiClient) {
+      setWsStatus('connecting');
+      term.writeln(`\x1b[90m[colab-gui] 正在连接 SSH 终端 (${info.sessionName})…\x1b[0m`);
+      const wsUrl = apiClient.buildWsUrl(`/api/ws/terminals/${encodeURIComponent(terminalId)}`);
+      const ws = new WebSocket(wsUrl);
+      ws.binaryType = 'arraybuffer';
+
+      const sendResize = () => {
+        if (ws.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+        }
+      };
+
+      ws.onopen = () => {
+        if (!disposed) setWsStatus('connected');
+        safeFit();
+        sendResize();
+        term.focus();
+      };
+      ws.onmessage = (evt) => {
+        if (evt.data instanceof ArrayBuffer) {
+          term.write(new Uint8Array(evt.data));
+        } else if (typeof evt.data === 'string') {
+          term.write(evt.data);
+        }
+      };
+      ws.onerror = () => {
+        if (!disposed) {
+          term.writeln('\r\n\x1b[31m[colab-gui] 终端 WebSocket 连接出错，请点击右上角「重连」或重新打开终端\x1b[0m');
+        }
+      };
+      ws.onclose = (evt) => {
+        if (!disposed) {
+          setWsStatus('disconnected');
+          const detail = evt.reason ? `code=${evt.code}, reason=${evt.reason}` : `code=${evt.code}`;
+          term.writeln(`\r\n\x1b[90m[colab-gui] 连接已断开 (${detail}，后端终端进程仍保留，刷新或点击重连可恢复)\x1b[0m`);
+        }
+      };
+
+      const liveDataDisp = term.onData((data) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(new TextEncoder().encode(data));
+        }
+      });
+
+      const liveObserver = new ResizeObserver(() => {
+        window.requestAnimationFrame(() => {
+          safeFit();
+          sendResize();
+        });
+      });
+      liveObserver.observe(host);
+
+      return () => {
+        disposed = true;
+        window.cancelAnimationFrame(rafId);
+        liveObserver.disconnect();
+        liveDataDisp.dispose();
+        // Close WS ONLY — never terminate backend PTY on unmount/reload
+        ws.close();
+        term.dispose();
+        termRef.current = null;
+      };
+    }
+
+    const prompt = `\x1b[36mroot@${sessionLabel}\x1b[0m:\x1b[33m/content\x1b[0m# `;
+
+    term.writeln(`\x1b[90m[colab-gui] 已通过复用 SSH 通道连接 (${acct?.email ?? 'alice.ml@gmail.com'} / ${sessionLabel})\x1b[0m`);
+    term.writeln(`\x1b[90m[colab-gui] 后端已启用 256 KB 环形输出缓冲，刷新界面可原样重连\x1b[0m`);
+    term.writeln('');
+    term.writeln(`${prompt}nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader`);
+    if (gpuLabel === 'CPU') {
+      term.writeln('NVIDIA-SMI has failed (CPU runtime)');
+    } else {
+      term.writeln(`NVIDIA ${gpuLabel === 'A100' ? 'A100-SXM4-40GB' : gpuLabel}, 72 %, 26840 MiB, 40960 MiB`);
+    }
+    term.writeln(`${prompt}ls /content`);
+    term.writeln(
+      session?.driveMounted
+        ? '\x1b[32mdrive/\x1b[0m  workspace/  checkpoints/  logs/  README.md'
+        : 'workspace/  checkpoints/  logs/  README.md',
+    );
+    term.writeln('\x1b[90m提示：输入 help、ls、nvidia-smi、df -h 或 serve 8000 体验互动（serve 会自动推送到端口转发面板）\x1b[0m');
+    term.write(prompt);
+
+    let line = '';
+    const runCommand = (cmdRaw: string) => {
+      const cmd = cmdRaw.trim();
+      if (!cmd) return;
+      if (cmd === 'help') {
+        term.writeln('可用演示命令: help, ls, pwd, nvidia-smi, df -h, serve <port>, clear');
+      } else if (cmd === 'pwd') {
+        term.writeln('/content');
+      } else if (cmd === 'ls' || cmd.startsWith('ls ')) {
+        term.writeln(
+          session?.driveMounted
+            ? '\x1b[32mdrive/\x1b[0m  workspace/  checkpoints/  logs/  README.md'
+            : 'workspace/  checkpoints/  logs/  README.md',
+        );
+      } else if (cmd === 'nvidia-smi') {
+        term.writeln(
+          gpuLabel === 'CPU'
+            ? 'No GPU attached (CPU runtime).'
+            : `GPU: ${gpuLabel} | Util: 72% | Mem: 26840 / 40960 MiB | Temp: 58C`,
+        );
+      } else if (cmd.startsWith('df')) {
+        term.writeln('Filesystem      Size  Used Avail Use% Mounted on');
+        term.writeln('/dev/sda1       167G   48G  119G  29% /content');
+      } else if (cmd === 'clear') {
+        term.clear();
+      } else if (cmd.startsWith('serve ') || cmd.includes('http.server')) {
+        const match = cmd.match(/(\d{2,5})/);
+        const port = match ? Number(match[1]) : 8000;
+        addPortRef.current(port, 'python3 http.server');
+        term.writeln(`\x1b[32mServing HTTP on 0.0.0.0 port ${port} (http://127.0.0.1:${port}/) ...\x1b[0m`);
+        term.writeln(`\x1b[33m[colab-gui] 已自动发现端口 ${port}，可在「端口转发」面板一键转发到本机\x1b[0m`);
+      } else {
+        term.writeln(`[mock shell] 已执行: ${cmd}`);
+      }
+    };
+
+    const dataDisp = term.onData((data) => {
+      if (data === '\r') {
+        term.write('\r\n');
+        runCommand(line);
+        line = '';
+        term.write(prompt);
+      } else if (data === '\u007f') {
+        if (line.length > 0) {
+          line = line.slice(0, -1);
+          term.write('\b \b');
+        }
+      } else if (data === '\u0003') {
+        line = '';
+        term.write(`^C\r\n${prompt}`);
+      } else if (data >= ' ') {
+        line += data;
+        term.write(data);
+      }
+    });
+
+    const observer = new ResizeObserver(() => {
+      window.requestAnimationFrame(safeFit);
+    });
+    observer.observe(host);
+
+    return () => {
+      disposed = true;
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+      dataDisp.dispose();
+      term.dispose();
+      termRef.current = null;
+    };
+    // Intentionally initialize once per terminal instance / reconnect trigger
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [terminalId, Boolean(info), isLiveMode, apiClient, reconnectSeq]);
+
+  if (!info) {
+    const canOpenActive = Boolean(
+      isLiveMode && activeAccount && activeSession && !activeSession.remoteOnly && onOpenSessionTerminal,
+    );
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 bg-[#101318] p-4 text-center text-xs text-text-muted">
+        {canOpenActive ? (
+          <>
+            <p>当前会话 <span className="font-mono text-text-primary">{activeSession!.name}</span> 尚未打开终端窗口。</p>
+            <button
+              type="button"
+              disabled={opening}
+              onClick={() => {
+                if (!onOpenSessionTerminal || !activeAccount || !activeSession) return;
+                setOpening(true);
+                void Promise.resolve(onOpenSessionTerminal(activeAccount.id, activeSession.name)).finally(() => {
+                  setOpening(false);
+                });
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-teal-accent/45 bg-teal-soft px-3 text-xs font-medium text-teal-accent transition-colors hover:bg-teal-accent/25 disabled:cursor-wait disabled:opacity-60"
+            >
+              <Terminal className="h-3.5 w-3.5" />
+              {opening ? '正在建立 SSH 连接…' : `打开 SSH 终端 (${activeSession!.name})`}
+            </button>
+          </>
+        ) : (
+          <p>
+            {isLiveMode
+              ? '从左侧账号会话面板创建或选择运行中的会话，再点击「终端」连接 SSH。'
+              : '该终端会话已结束，可从左侧账号会话面板重新打开。'}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  const effectiveStatus = isLiveMode
+    ? wsStatus === 'connected'
+      ? 'connected'
+      : wsStatus === 'connecting'
+        ? 'reconnecting'
+        : 'exited'
+    : info.status;
+
+  return (
+    <div className="flex h-full flex-col bg-[#101318]">
+      <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-panel/80 px-3 py-1.5 text-[11px]">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              effectiveStatus === 'connected'
+                ? 'bg-teal-accent'
+                : effectiveStatus === 'reconnecting'
+                  ? 'bg-amber-accent'
+                  : 'bg-danger'
+            }`}
+          />
+          <span className="truncate whitespace-nowrap font-mono text-text-primary">
+            {acct?.email} / {info.sessionName}
+          </span>
+          <span className="hidden shrink-0 whitespace-nowrap rounded bg-canvas px-1.5 py-0.5 text-[10px] text-text-muted xl:inline">
+            {effectiveStatus === 'reconnecting' ? '正在重连…' : effectiveStatus === 'exited' ? '已断开' : '256 KB 缓冲 · 刷新保留'}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => simulateTerminalReconnect(info.id)}
+            className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+            title={isLiveMode ? '从后端环形缓冲区重新连接此终端' : '模拟断线后从后端环形缓冲区重连'}
+          >
+            <RefreshCw className={`h-3 w-3 ${effectiveStatus === 'reconnecting' ? 'animate-spin text-amber-accent' : ''}`} />
+            {isLiveMode ? '重连' : '重连演示'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              terminateTerminal(info.id);
+              onTerminated?.(info.id);
+            }}
+            className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger"
+            title="显式终止远端 shell 进程（区别于折叠/关闭标签）"
+          >
+            <Trash2 className="h-3 w-3" />
+            终止
+          </button>
+        </div>
+      </div>
+      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden" />
+    </div>
+  );
+}
