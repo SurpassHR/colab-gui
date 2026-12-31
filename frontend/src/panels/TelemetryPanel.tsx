@@ -35,8 +35,8 @@ export function TelemetryPanel() {
   const estHours = cuRate > 0 ? (cuBalance / cuRate).toFixed(1) : null;
 
   return (
-    <div className="workbench-scroll @container h-full overflow-y-auto bg-panel p-3">
-      <div className="grid grid-cols-1 gap-3 @[500px]:grid-cols-2 @[720px]:grid-cols-3">
+    <div className="workbench-scroll @container h-full min-h-0 overflow-y-auto bg-panel p-3">
+      <div className="flex flex-col gap-3">
         {/* VM Hardware */}
         <section className="space-y-2.5 rounded-lg bg-raised/70 p-3">
           <div className="flex items-center justify-between gap-2">

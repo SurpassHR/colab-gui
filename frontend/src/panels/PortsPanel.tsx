@@ -158,7 +158,7 @@ export function PortsPanel() {
           <div className="space-y-1">
             {detectedPorts.length === 0 ? (
               <p className="text-[11px] text-text-muted">
-                当前会话未检测到用户监听端口（可在终端输入 serve 8000 测试）
+                当前会话未检测到用户监听端口
               </p>
             ) : (
               detectedPorts.map((dp) => {

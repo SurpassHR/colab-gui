@@ -129,11 +129,13 @@ function demoTextFor(entry: FileEntry): string {
 
 interface FilePreviewPanelProps {
   entry: FileEntry;
+  accountId: string;
+  sessionName: string;
   onClose?: () => void;
 }
 
-export function FilePreviewPanel({ entry, onClose }: FilePreviewPanelProps) {
-  const { isLiveMode, apiClient, activeAccount, activeSession, loadDir, pushToast } = useDemo();
+export function FilePreviewPanel({ entry, accountId, sessionName, onClose }: FilePreviewPanelProps) {
+  const { isLiveMode, apiClient, loadDir, pushToast } = useDemo();
   const kind = previewKind(entry.name);
   const [content, setContent] = useState('');
   const [original, setOriginal] = useState('');
@@ -142,12 +144,12 @@ export function FilePreviewPanel({ entry, onClose }: FilePreviewPanelProps) {
   const [saving, setSaving] = useState(false);
 
   const liveUrl =
-    isLiveMode && apiClient && activeAccount && activeSession
-      ? apiClient.buildPreviewUrl(activeAccount.id, activeSession.name, entry.path)
+    isLiveMode && apiClient && accountId && sessionName
+      ? apiClient.buildPreviewUrl(accountId, sessionName, entry.path)
       : '';
   const downloadUrl =
-    isLiveMode && apiClient && activeAccount && activeSession
-      ? apiClient.buildDownloadUrl(activeAccount.id, activeSession.name, entry.path)
+    isLiveMode && apiClient && accountId && sessionName
+      ? apiClient.buildDownloadUrl(accountId, sessionName, entry.path)
       : '';
   const meta = [entry.path, formatBytes(entry.size)].filter(Boolean).join(' · ');
 
@@ -207,12 +209,12 @@ export function FilePreviewPanel({ entry, onClose }: FilePreviewPanelProps) {
       pushToast({ title: `已保存 ${entry.name}`, detail: entry.path, tone: 'success' });
       return;
     }
-    if (!apiClient || !activeAccount || !activeSession) return;
+    if (!apiClient || !accountId || !sessionName) return;
     const parentDir = entry.path.slice(0, entry.path.lastIndexOf('/')) || '/content';
     setSaving(true);
     try {
       const file = new File([content], entry.name, { type: 'text/plain;charset=utf-8' });
-      await apiClient.uploadFile(activeAccount.id, activeSession.name, parentDir, file);
+      await apiClient.uploadFile(accountId, sessionName, parentDir, file);
       setOriginal(content);
       pushToast({ title: `已保存 ${entry.name}`, detail: entry.path, tone: 'success' });
       void loadDir(parentDir);

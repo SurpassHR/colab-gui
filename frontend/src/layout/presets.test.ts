@@ -76,7 +76,11 @@ describe('Dockview presets', () => {
     ]);
     for (const panel of panels) {
       expect(panel.minimumWidth).toBeGreaterThan(0);
-      expect(panel.minimumHeight).toBeGreaterThan(0);
+      if (panel.component !== 'telemetry') {
+        expect(panel.minimumHeight).toBeGreaterThan(0);
+      } else {
+        expect(panel.minimumHeight).toBeUndefined();
+      }
     }
   });
 });

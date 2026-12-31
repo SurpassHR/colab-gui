@@ -55,7 +55,7 @@ export function AccountsPanel({
   };
 
   return (
-    <div className="flex h-full flex-col bg-panel text-text-primary">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-panel text-text-primary">
       <div className="flex items-center justify-between gap-2 bg-[#151920] px-3 py-2">
         <span className="text-xs font-medium text-text-secondary">
           {accounts.length} 个 Google 账号

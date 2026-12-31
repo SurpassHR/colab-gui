@@ -60,7 +60,7 @@ export function DriveMountModal() {
         </div>
 
         {/* Simulated PTY log output */}
-        <div className="workbench-scroll max-h-44 overflow-y-auto rounded-lg bg-[#101318] p-3 font-mono text-[11px] leading-relaxed text-text-secondary">
+        <div className="workbench-scroll select-text max-h-44 overflow-y-auto rounded-lg bg-[#101318] p-3 font-mono text-[11px] leading-relaxed text-text-secondary">
           {mountJob.logs.map((line, idx) => (
             <div
               key={idx}
@@ -82,11 +82,11 @@ export function DriveMountModal() {
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>挂载完成！文件树已自动刷新，现在可以浏览 {mountJob.mountPath}/MyDrive。</span>
           </div>
-        ) : (
+        ) : mountJob.authUrl ? (
           <div className="flex items-center justify-between gap-2 text-[11.5px] text-text-secondary">
-            <span>模拟授权地址：<code className="font-mono text-text-primary">{mountJob.authUrl.slice(0, 56)}…</code></span>
+            <span>授权地址：<code className="font-mono text-text-primary">{mountJob.authUrl.slice(0, 56)}…</code></span>
           </div>
-        )}
+        ) : null}
 
         <div className="flex items-center justify-end gap-2 pt-1">
           <button

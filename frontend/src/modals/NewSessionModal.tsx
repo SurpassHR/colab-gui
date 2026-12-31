@@ -24,7 +24,7 @@ const ACCELERATORS: Array<{ id: Accelerator; label: string; rate: string }> = [
 export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionModalProps) {
   const { accounts, createSession } = useDemo();
   const [accountId, setAccountId] = useState(defaultAccountId || accounts[0]?.id || '');
-  const [name, setName] = useState('exp-demo');
+  const [name, setName] = useState('');
   const [accelerator, setAccelerator] = useState<Accelerator>('T4');
   const [highMem, setHighMem] = useState(false);
 
@@ -68,7 +68,7 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="train-a100"
+              placeholder="例如：my-session"
               className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
             />
           </div>

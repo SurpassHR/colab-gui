@@ -82,8 +82,8 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
     termRef.current = term;
     const rafId = window.requestAnimationFrame(safeFit);
 
-    const sessionLabel = info?.sessionName ?? 'train-a100';
-    const gpuLabel = session?.accelerator ?? 'A100';
+    const sessionLabel = info?.sessionName ?? activeSession?.name ?? 'shell';
+    const gpuLabel = session?.accelerator ?? activeSession?.accelerator ?? 'CPU';
 
     // Live Go backend WebSocket PTY bridge
     if (isLiveMode && apiClient) {
@@ -153,7 +153,7 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
 
     const prompt = `\x1b[36mroot@${sessionLabel}\x1b[0m:\x1b[33m/content\x1b[0m# `;
 
-    term.writeln(`\x1b[90m[colab-gui] 已通过复用 SSH 通道连接 (${acct?.email ?? 'alice.ml@gmail.com'} / ${sessionLabel})\x1b[0m`);
+    term.writeln(`\x1b[90m[colab-gui] 已通过复用 SSH 通道连接 (${acct?.email ?? activeAccount?.email ?? '—'} / ${sessionLabel})\x1b[0m`);
     term.writeln(`\x1b[90m[colab-gui] 后端已启用 256 KB 环形输出缓冲，刷新界面可原样重连\x1b[0m`);
     term.writeln('');
     term.writeln(`${prompt}nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader`);

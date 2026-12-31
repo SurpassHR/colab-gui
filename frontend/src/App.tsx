@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DockviewReact,
   type DockviewApi,
   type DockviewReadyEvent,
+  type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from 'dockview';
 import {
@@ -29,6 +30,78 @@ import { AddAccountModal } from './modals/AddAccountModal';
 import { DriveMountModal } from './modals/DriveMountModal';
 import { NewSessionModal } from './modals/NewSessionModal';
 import { SettingsModal } from './modals/SettingsModal';
+import { QuitConfirmModal } from './modals/QuitConfirmModal';
+
+const PANEL_KIND_BY_ID: Record<string, PanelKind> = Object.fromEntries(
+  (Object.keys(PANEL_META) as PanelKind[]).map((kind) => [PANEL_META[kind].id, kind]),
+);
+
+interface PanelLayoutContextValue {
+  closedPanels: Set<PanelKind>;
+  closePanel: (kind: PanelKind) => void;
+}
+
+const PanelLayoutContext = createContext<PanelLayoutContextValue>({
+  closedPanels: new Set(),
+  closePanel: () => {},
+});
+
+function PanelTab(props: IDockviewPanelHeaderProps) {
+  const { closedPanels, closePanel } = useContext(PanelLayoutContext);
+  const kind = PANEL_KIND_BY_ID[props.api.id];
+  const closed = kind ? closedPanels.has(kind) : false;
+  const anchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const tabEl = anchorRef.current?.closest('.dv-tab') as HTMLElement | null;
+    if (!tabEl) return;
+    tabEl.style.display = closed ? 'none' : '';
+    return () => {
+      tabEl.style.display = '';
+    };
+  }, [closed]);
+
+  if (!kind) return null;
+
+  return (
+    <div ref={anchorRef} className="flex h-full min-w-0 items-center gap-1">
+      <span className="truncate text-xs font-medium">{props.api.title ?? PANEL_META[kind].title}</span>
+      <button
+        type="button"
+        aria-label={`关闭${PANEL_META[kind].title}`}
+        title="关闭面板"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          closePanel(kind);
+        }}
+        className="ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-text-muted transition-colors hover:bg-hover hover:text-text-primary"
+      >
+        <X className="h-3 w-3" />
+      </button>
+    </div>
+  );
+}
+
+function FixedPanelGate({ kind, children }: { kind: PanelKind; children: ReactNode }) {
+  const { closedPanels } = useContext(PanelLayoutContext);
+  return (
+    <div className={closedPanels.has(kind) ? 'hidden h-full min-h-0' : 'h-full min-h-0 overflow-hidden'}>
+      {children}
+    </div>
+  );
+}
+
+function getOpenPanelKinds(api: DockviewApi, closedPanels: Set<PanelKind>): Set<PanelKind> {
+  const open = new Set<PanelKind>();
+  for (const kind of Object.keys(PANEL_META) as PanelKind[]) {
+    if (closedPanels.has(kind)) continue;
+    if (api.getPanel(PANEL_META[kind].id)) open.add(kind);
+  }
+  return open;
+}
+
+const tabComponents = { panelTab: PanelTab };
 
 function Workbench() {
   const {
@@ -52,6 +125,10 @@ function Workbench() {
   const [newSessionAccountId, setNewSessionAccountId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [closedPanels, setClosedPanels] = useState<Set<PanelKind>>(new Set());
+  const [openPanelKinds, setOpenPanelKinds] = useState<Set<PanelKind>>(new Set());
+  const [dockviewReady, setDockviewReady] = useState(false);
+  const [quitConfirmOpen, setQuitConfirmOpen] = useState(false);
   const isDesktop = getPlatformBridge().isDesktop;
   const isMacDesktop = isDesktop && getPlatformBridge().platform === 'darwin';
   const panelsPopoverRef = useRef<HTMLDivElement>(null);
@@ -125,62 +202,136 @@ function Workbench() {
     }
   }, [attachTerminalPanel, isLiveMode, terminals]);
 
+  const activeWorkspaceRef = useRef({ accountId: '', sessionName: '' });
+  const previewWorkspacesRef = useRef<Map<string, FileEntry[]>>(new Map());
+
+  const addPreviewPanel = useCallback(
+    (api: DockviewApi, entry: FileEntry, accountId: string, sessionName: string) => {
+      const panelId = `panel-preview-${accountId}::${sessionName}::${entry.path}`;
+      const existing = api.getPanel(panelId);
+      if (existing) {
+        existing.api.setActive();
+        return;
+      }
+      const existingTerm = api.panels.find((p) => p.view.contentComponent === 'terminal');
+      const anchor = existingTerm ?? api.getPanel(PANEL_META.files.id);
+      const panel = api.addPanel({
+        id: panelId,
+        component: 'preview',
+        title: entry.name,
+        params: { entry, accountId, sessionName },
+        position: anchor
+          ? {
+              referencePanel: anchor,
+              direction: existingTerm ? ('within' as const) : ('right' as const),
+            }
+          : undefined,
+        minimumWidth: 420,
+        minimumHeight: 280,
+      });
+      panel.api.setActive();
+    },
+    [],
+  );
+
   const openPreviewPanel = useCallback((entry: FileEntry) => {
     const api = apiRef.current;
     if (!api) return;
-    const panelId = `panel-preview-${entry.path}`;
-    const existing = api.getPanel(panelId);
-    if (existing) {
-      existing.api.setActive();
-      return;
+    const { accountId, sessionName } = activeWorkspaceRef.current;
+    if (!accountId || !sessionName) return;
+    addPreviewPanel(api, entry, accountId, sessionName);
+  }, [addPreviewPanel]);
+
+  const activeSessionKey = activeAccount && activeSession ? `${activeAccount.id}::${activeSession.name}` : '';
+  const activeAccountIdValue = activeAccount?.id ?? '';
+  const activeSessionNameValue = activeSession?.name ?? '';
+
+  useEffect(() => {
+    activeWorkspaceRef.current = {
+      accountId: activeAccountIdValue,
+      sessionName: activeSessionNameValue,
+    };
+    const api = apiRef.current;
+    if (!api || !activeAccountIdValue || !activeSessionNameValue) return;
+    const currentKey = `${activeAccountIdValue}::${activeSessionNameValue}`;
+    const previews = api.panels.filter((p) => p.view.contentComponent === 'preview');
+    for (const panel of previews) {
+      const params = panel.params as
+        | { entry?: FileEntry; accountId?: string; sessionName?: string }
+        | undefined;
+      if (!params?.entry) continue;
+      const panelKey = `${params.accountId ?? ''}::${params.sessionName ?? ''}`;
+      if (panelKey === currentKey) continue;
+      const saved = previewWorkspacesRef.current.get(panelKey) ?? [];
+      if (!saved.some((e) => e.path === params.entry!.path)) {
+        saved.push(params.entry);
+      }
+      previewWorkspacesRef.current.set(panelKey, saved);
+      panel.api.close();
     }
-    const existingTerm = api.panels.find((p) => p.view.contentComponent === 'terminal');
-    const anchor = existingTerm ?? api.getPanel(PANEL_META.files.id);
-    const panel = api.addPanel({
-      id: panelId,
-      component: 'preview',
-      title: entry.name,
-      params: { entry },
-      position: anchor
-        ? {
-            referencePanel: anchor,
-            direction: existingTerm ? ('within' as const) : ('right' as const),
-          }
-        : undefined,
-      minimumWidth: 420,
-      minimumHeight: 280,
+    const toRestore = previewWorkspacesRef.current.get(currentKey) ?? [];
+    if (toRestore.length > 0) {
+      previewWorkspacesRef.current.delete(currentKey);
+      for (const entry of toRestore) {
+        addPreviewPanel(api, entry, activeAccountIdValue, activeSessionNameValue);
+      }
+    }
+  }, [activeSessionKey, activeAccountIdValue, activeSessionNameValue, addPreviewPanel]);
+
+  useEffect(() => {
+    if (!dockviewReady) return;
+    const api = apiRef.current;
+    const panel = api?.getPanel(PANEL_META.terminal.id);
+    if (!panel || !activeAccount || !activeSession) return;
+    const term = terminals.find(
+      (t) => t.accountId === activeAccount.id && t.sessionName === activeSession.name,
+    );
+    panel.api.updateParameters({ terminalId: term?.id ?? '' });
+    panel.api.setTitle(`${activeSession.name} · bash`);
+  }, [dockviewReady, activeAccount?.id, activeAccount, activeSession?.name, activeSession, terminals]);
+
+  const closePanel = useCallback((kind: PanelKind) => {
+    setClosedPanels((prev) => {
+      if (prev.has(kind)) return prev;
+      const next = new Set(prev);
+      next.add(kind);
+      return next;
     });
-    panel.api.setActive();
   }, []);
 
-  const restorePanel = useCallback((kind: PanelKind) => {
-    const api = apiRef.current;
-    if (!api) return;
-    if (kind === 'terminal') {
-      if (activeAccount && activeSession) {
-        void openTerminalPanel(activeAccount.id, activeSession.name);
+  const restorePanel = useCallback(
+    (kind: PanelKind) => {
+      const api = apiRef.current;
+      if (!api) return;
+      setClosedPanels((prev) => {
+        if (!prev.has(kind)) return prev;
+        const next = new Set(prev);
+        next.delete(kind);
+        return next;
+      });
+      const meta = PANEL_META[kind];
+      const existing = api.getPanel(meta.id);
+      if (existing) {
+        existing.api.setActive();
+      } else {
+        const panel = api.addPanel({
+          id: meta.id,
+          component: kind,
+          title: meta.title,
+          tabComponent: 'panelTab',
+          ...PANEL_MIN_SIZE[kind],
+        });
+        panel.api.setActive();
       }
-      return;
-    }
-    const meta = PANEL_META[kind];
-    const existing = api.getPanel(meta.id);
-    if (existing) {
-      existing.api.setActive();
-      return;
-    }
-    const panel = api.addPanel({
-      id: meta.id,
-      component: kind,
-      title: meta.title,
-      ...PANEL_MIN_SIZE[kind],
-    });
-    panel.api.setActive();
-    panelsPopoverRef.current?.hidePopover?.();
-  }, [activeAccount, activeSession, openTerminalPanel]);
+      panelsPopoverRef.current?.hidePopover?.();
+    },
+    [],
+  );
 
   const handleReady = useCallback((event: DockviewReadyEvent) => {
     apiRef.current = event.api;
     loadSavedLayout(event.api, window.localStorage);
+    setDockviewReady(true);
 
     event.api.onDidLayoutChange(() => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -191,45 +342,83 @@ function Workbench() {
   }, []);
 
   useEffect(() => {
+    const api = apiRef.current;
+    if (!api || !dockviewReady) return;
+    setOpenPanelKinds(getOpenPanelKinds(api, closedPanels));
+  }, [closedPanels, dockviewReady]);
+
+  useEffect(() => {
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
   }, []);
 
   useEffect(() => {
+    return getPlatformBridge().onQuitRequested(() => {
+      setQuitConfirmOpen(true);
+    });
+  }, []);
+
+  useEffect(() => {
     return getPlatformBridge().onCloseActiveTab(() => {
       const api = apiRef.current;
       const active = api?.activePanel;
-      if (api && active) {
+      if (!api || !active) return;
+      const fixedKind = PANEL_KIND_BY_ID[active.id];
+      if (fixedKind) {
+        closePanel(fixedKind);
+      } else {
         active.api.close();
       }
     });
-  }, []);
+  }, [closePanel]);
 
   const components = useMemo(
     () => ({
       accounts: (_props: IDockviewPanelProps) => (
-        <AccountsPanel
-          onOpenAddAccount={() => setAddAccountOpen(true)}
-          onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
-          onOpenTerminal={stableOpenTerminal}
-        />
+        <FixedPanelGate kind="accounts">
+          <AccountsPanel
+            onOpenAddAccount={() => setAddAccountOpen(true)}
+            onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
+            onOpenTerminal={stableOpenTerminal}
+          />
+        </FixedPanelGate>
       ),
-      files: (_props: IDockviewPanelProps) => <FileTreePanel onOpenPreview={openPreviewPanel} />,
-      ports: (_props: IDockviewPanelProps) => <PortsPanel />,
-      telemetry: (_props: IDockviewPanelProps) => <TelemetryPanel />,
+      files: (_props: IDockviewPanelProps) => (
+        <FixedPanelGate kind="files">
+          <FileTreePanel onOpenPreview={openPreviewPanel} />
+        </FixedPanelGate>
+      ),
+      ports: (_props: IDockviewPanelProps) => (
+        <FixedPanelGate kind="ports">
+          <PortsPanel />
+        </FixedPanelGate>
+      ),
+      telemetry: (_props: IDockviewPanelProps) => (
+        <FixedPanelGate kind="telemetry">
+          <TelemetryPanel />
+        </FixedPanelGate>
+      ),
       terminal: (props: IDockviewPanelProps<{ terminalId: string }>) => (
-        <TerminalPanel
-          terminalId={props.params.terminalId}
-          onOpenSessionTerminal={stableOpenTerminal}
-          onTerminated={() => {
-            props.api.close();
-          }}
-        />
+        <FixedPanelGate kind="terminal">
+          <TerminalPanel terminalId={props.params.terminalId} onOpenSessionTerminal={stableOpenTerminal} />
+        </FixedPanelGate>
       ),
-      preview: (props: IDockviewPanelProps<{ entry: FileEntry }>) => (
-        <FilePreviewPanel entry={props.params.entry} onClose={() => props.api.close()} />
-      ),
+      preview: (
+        props: IDockviewPanelProps<{ entry?: FileEntry; accountId?: string; sessionName?: string }>,
+      ) =>
+        props.params?.entry && props.params.accountId && props.params.sessionName ? (
+          <FilePreviewPanel
+            entry={props.params.entry}
+            accountId={props.params.accountId}
+            sessionName={props.params.sessionName}
+            onClose={() => props.api.close()}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center bg-[#101318] text-xs text-text-muted">
+            文件信息缺失，请重新打开预览
+          </div>
+        ),
     }),
     [openPreviewPanel, stableOpenTerminal],
   );
@@ -248,15 +437,11 @@ function Workbench() {
             <span className="text-[13px] font-semibold tracking-tight text-text-primary">
               Colab GUI
             </span>
-            <span
-              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                isLiveMode
-                  ? 'bg-teal-soft text-teal-accent'
-                  : 'bg-amber-soft text-amber-accent'
-              }`}
-            >
-              {isLiveMode ? '桌面端 · Go 后端' : '前端 Demo'}
-            </span>
+            {!isLiveMode && (
+              <span className="rounded bg-amber-soft px-1.5 py-0.5 text-[10px] font-medium text-amber-accent">
+                前端 Demo
+              </span>
+            )}
           </div>
 
           {activeAccount && activeSession && (
@@ -283,10 +468,11 @@ function Workbench() {
             <button
               type="button"
               onClick={() => startDriveMount(activeAccount.id, activeSession.name)}
-              className="hidden h-7 items-center gap-1.5 rounded-md bg-teal-soft px-2.5 text-xs font-medium text-teal-accent transition-colors hover:bg-teal-accent/25 sm:inline-flex"
+              aria-label="挂载 Google Drive"
+              title="挂载 Google Drive"
+              className="hidden h-7 w-7 items-center justify-center rounded-md bg-teal-soft text-teal-accent transition-colors hover:bg-teal-accent/25 sm:inline-flex"
             >
               <HardDrive className="h-3.5 w-3.5" />
-              挂载 Drive
             </button>
           )}
 
@@ -294,27 +480,43 @@ function Workbench() {
           <button
             type="button"
             popoverTarget="panels-restore-menu"
-            className="inline-flex h-7 items-center gap-1 rounded-md bg-raised/70 px-2 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+            onClick={() => {
+              if (apiRef.current) setOpenPanelKinds(getOpenPanelKinds(apiRef.current, closedPanels));
+            }}
+            aria-label="面板"
+            title="面板"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-raised/70 text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
           >
             <PanelTop className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">面板</span>
           </button>
           <div
             id="panels-restore-menu"
             ref={panelsPopoverRef}
             popover="auto"
-            className="colab-popover fixed right-12 top-11"
+            className="colab-popover fixed right-3 top-12 bottom-auto left-auto"
           >
-            {(Object.keys(PANEL_META) as PanelKind[]).map((kind) => (
-              <button
-                key={kind}
-                type="button"
-                onClick={() => restorePanel(kind)}
-                className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
-              >
-                <span>{PANEL_META[kind].label}</span>
-              </button>
-            ))}
+            {(Object.keys(PANEL_META) as PanelKind[]).map((kind) => {
+              const isOpen = openPanelKinds.has(kind);
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => restorePanel(kind)}
+                  className="flex w-full items-center justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+                >
+                  <span>{PANEL_META[kind].label}</span>
+                  <span
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      isOpen
+                        ? 'bg-teal-soft text-teal-accent'
+                        : 'bg-canvas text-text-muted'
+                    }`}
+                  >
+                    {isOpen ? '已打开' : '未打开'}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           <button
@@ -365,11 +567,15 @@ function Workbench() {
 
       {/* Dockable Modular Workbench */}
       <main className="min-h-0 flex-1 overflow-hidden">
-        <DockviewReact
-          className="colab-dockview dockview-theme-abyss h-full w-full"
-          components={components}
-          onReady={handleReady}
-        />
+        <PanelLayoutContext.Provider value={{ closedPanels, closePanel }}>
+          <DockviewReact
+            className="colab-dockview dockview-theme-abyss h-full w-full"
+            components={components}
+            tabComponents={tabComponents}
+            onReady={handleReady}
+            disableDnd
+          />
+        </PanelLayoutContext.Provider>
       </main>
 
       {/* Modals */}
@@ -381,6 +587,7 @@ function Workbench() {
         onClose={() => setNewSessionAccountId(null)}
       />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <QuitConfirmModal open={quitConfirmOpen} onClose={() => setQuitConfirmOpen(false)} />
 
       {/* Toast stack */}
       {toasts.length > 0 && (
@@ -418,10 +625,41 @@ function Workbench() {
   );
 }
 
+class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex h-screen w-screen flex-col items-center justify-center gap-3 bg-canvas p-6 text-center text-text-primary">
+          <div className="text-sm font-medium">界面渲染发生错误</div>
+          <div className="max-w-xl break-all font-mono text-xs text-text-secondary">
+            {this.state.error.message}
+          </div>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-md bg-amber-accent px-3.5 py-2 text-xs font-semibold text-[#111419]"
+          >
+            重新加载
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <DemoProvider>
-      <Workbench />
-    </DemoProvider>
+    <AppErrorBoundary>
+      <DemoProvider>
+        <Workbench />
+      </DemoProvider>
+    </AppErrorBoundary>
   );
 }

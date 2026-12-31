@@ -16,6 +16,16 @@ if (process.platform === 'linux') {
 
 let backend: BackendHandle | null = null;
 let mainWindow: BrowserWindow | null = null;
+let allowQuit = false;
+let quitPromptOpen = false;
+const recentAuthLaunches = new Map<string, number>();
+
+function requestQuitPrompt() {
+  if (quitPromptOpen) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  quitPromptOpen = true;
+  mainWindow.webContents.send('colab:quit-requested');
+}
 
 function partitionForAccount(accountId: string): string {
   const safe = accountId.replace(/[^a-zA-Z0-9_-]/g, '');
@@ -104,6 +114,15 @@ function registerIPC() {
         throw new Error(`Disallowed auth URL: ${opts.url}`);
       }
       if (opts.mode !== 'electron') {
+        const now = Date.now();
+        for (const [key, launchedAt] of recentAuthLaunches) {
+          if (now - launchedAt > 10000) recentAuthLaunches.delete(key);
+        }
+        const launchKey = `${opts.accountId}::${opts.url}`;
+        if (recentAuthLaunches.has(launchKey)) {
+          return { completed: true, usedFallback: true };
+        }
+        recentAuthLaunches.set(launchKey, now);
         const ok = launchChromeForAccount({
           accountId: opts.accountId,
           url: opts.url,
@@ -200,14 +219,26 @@ function registerIPC() {
     }
     return false;
   });
+
+  ipcMain.handle('colab:confirm-quit', () => {
+    allowQuit = true;
+    quitPromptOpen = false;
+    app.quit();
+    return true;
+  });
+
+  ipcMain.handle('colab:cancel-quit', () => {
+    quitPromptOpen = false;
+    return false;
+  });
 }
 
 async function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
-    height: 860,
-    minWidth: 1310,
-    minHeight: 640,
+    height: 960,
+    minWidth: 1000,
+    minHeight: 900,
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 15 } }
       : { frame: false }),
@@ -218,6 +249,13 @@ async function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!allowQuit) {
+      event.preventDefault();
+      requestQuitPrompt();
+    }
   });
 
   mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -256,6 +294,11 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', async (e) => {
+  if (!allowQuit) {
+    e.preventDefault();
+    requestQuitPrompt();
+    return;
+  }
   if (backend) {
     e.preventDefault();
     const b = backend;

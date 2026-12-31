@@ -41,6 +41,19 @@ body,
   background-color: #13161b;
   color: #e6edf3;
   -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+select,
+[contenteditable='true'],
+.cm-editor,
+.xterm,
+.select-text {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .tabular-nums {
@@ -181,6 +194,8 @@ dialog.colab-dialog::backdrop {
 
 .colab-dockview .dv-content-container {
   background: #191d24;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .colab-dockview .dv-default-tab {

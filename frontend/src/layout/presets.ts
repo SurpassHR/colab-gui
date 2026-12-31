@@ -1,7 +1,7 @@
 import type { DockviewApi, SerializedDockview } from 'dockview';
 import type { PanelKind } from '../api/types';
 
-export const LAYOUT_STORAGE_KEY = 'colab-gui:demo-layout:v3';
+export const LAYOUT_STORAGE_KEY = 'colab-gui:demo-layout:v12';
 
 export const PANEL_META: Record<PanelKind, { id: string; title: string; label: string }> = {
   accounts: { id: 'panel-accounts', title: '账号与会话', label: '账号与会话' },
@@ -11,12 +11,12 @@ export const PANEL_META: Record<PanelKind, { id: string; title: string; label: s
   ports: { id: 'panel-ports', title: '端口转发', label: '端口转发' },
 };
 
-export const PANEL_MIN_SIZE: Record<PanelKind, { minimumWidth: number; minimumHeight: number }> = {
-  accounts: { minimumWidth: 300, minimumHeight: 260 },
-  files: { minimumWidth: 210, minimumHeight: 200 },
+export const PANEL_MIN_SIZE: Record<PanelKind, { minimumWidth: number; minimumHeight?: number }> = {
+  accounts: { minimumWidth: 264, minimumHeight: 260 },
+  files: { minimumWidth: 300, minimumHeight: 200 },
   terminal: { minimumWidth: 360, minimumHeight: 240 },
-  telemetry: { minimumWidth: 760, minimumHeight: 250 },
-  ports: { minimumWidth: 420, minimumHeight: 240 },
+  telemetry: { minimumWidth: 320 },
+  ports: { minimumWidth: 280, minimumHeight: 200 },
 };
 
 export function applyPreset(api: DockviewApi): void {
@@ -26,7 +26,8 @@ export function applyPreset(api: DockviewApi): void {
     id: PANEL_META.accounts.id,
     component: 'accounts',
     title: PANEL_META.accounts.title,
-    initialWidth: 300,
+    initialWidth: 280,
+    tabComponent: 'panelTab',
     ...PANEL_MIN_SIZE.accounts,
   });
   const files = api.addPanel({
@@ -34,14 +35,16 @@ export function applyPreset(api: DockviewApi): void {
     component: 'files',
     title: PANEL_META.files.title,
     position: { referencePanel: accounts, direction: 'right' },
-    initialWidth: 224,
+    initialWidth: 300,
+    tabComponent: 'panelTab',
     ...PANEL_MIN_SIZE.files,
   });
   const terminal = api.addPanel({
     id: PANEL_META.terminal.id,
     component: 'terminal',
-    title: 'train-a100 · bash',
-    params: { terminalId: 'term-1' },
+    title: 'SSH 终端',
+    tabComponent: 'panelTab',
+    params: { terminalId: '' },
     position: { referencePanel: files, direction: 'right' },
     ...PANEL_MIN_SIZE.terminal,
   });
@@ -49,15 +52,18 @@ export function applyPreset(api: DockviewApi): void {
     id: PANEL_META.telemetry.id,
     component: 'telemetry',
     title: PANEL_META.telemetry.title,
-    position: { referencePanel: terminal, direction: 'below' },
-    initialHeight: 228,
+    position: { referencePanel: accounts, direction: 'below' },
+    initialHeight: 500,
+    tabComponent: 'panelTab',
     ...PANEL_MIN_SIZE.telemetry,
   });
   api.addPanel({
     id: PANEL_META.ports.id,
     component: 'ports',
     title: PANEL_META.ports.title,
-    position: { referencePanel: telemetry, direction: 'within' },
+    position: { referencePanel: terminal, direction: 'below' },
+    initialHeight: 200,
+    tabComponent: 'panelTab',
     ...PANEL_MIN_SIZE.ports,
   });
   terminal.api.setActive();

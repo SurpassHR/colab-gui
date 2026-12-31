@@ -18,7 +18,7 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
   const [selectedProfileId, setSelectedProfileId] = useState<string>(
     chromiumProfiles[0]?.id ?? ISOLATED_VALUE,
   );
-  const [emailInput, setEmailInput] = useState('charlie.lab@gmail.com');
+  const [emailInput, setEmailInput] = useState('');
   const [authCode, setAuthCode] = useState('');
   const [draftId, setDraftId] = useState<string | null>(null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);

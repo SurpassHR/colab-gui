@@ -56,11 +56,13 @@ const colabTheme = EditorView.theme(
     },
     '.cm-content': {
       padding: '10px 0',
+      cursor: 'text',
     },
     '.cm-gutters': {
       backgroundColor: '#101318',
       color: '#4b5668',
       border: 'none',
+      cursor: 'default',
     },
     '.cm-activeLine': {
       backgroundColor: '#161b23',

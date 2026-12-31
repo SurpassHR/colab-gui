@@ -27,4 +27,11 @@ contextBridge.exposeInMainWorld('colabDesktop', {
     ipcRenderer.on('colab:close-active-tab', listener);
     return () => ipcRenderer.removeListener('colab:close-active-tab', listener);
   },
+  onQuitRequested: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('colab:quit-requested', listener);
+    return () => ipcRenderer.removeListener('colab:quit-requested', listener);
+  },
+  confirmQuit: () => ipcRenderer.invoke('colab:confirm-quit'),
+  cancelQuit: () => ipcRenderer.invoke('colab:cancel-quit'),
 });

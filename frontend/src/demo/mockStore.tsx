@@ -380,7 +380,10 @@ interface DemoContextValue {
 const DemoContext = createContext<DemoContextValue | null>(null);
 
 export function DemoProvider({ children }: { children: React.ReactNode }) {
-  const isDesktopInitial = typeof window !== 'undefined' && Boolean(window.colabDesktop);
+  const hasLiveApiParam =
+    typeof window !== 'undefined' && Boolean(new URLSearchParams(window.location.search).get('api'));
+  const isDesktopInitial =
+    typeof window !== 'undefined' && (Boolean(window.colabDesktop) || hasLiveApiParam);
   const [apiClient, setApiClient] = useState<ApiClient | null>(null);
   const apiClientRef = useRef<ApiClient | null>(null);
   apiClientRef.current = apiClient;
@@ -421,26 +424,47 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     authBrowserMode: 'chrome',
   });
 
-  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({
-    cpuPercent: 38,
-    memUsedGB: 24.6,
-    memTotalGB: 83.5,
-    gpuAvailable: true,
-    gpuName: 'NVIDIA A100-SXM4-40GB',
-    gpuUtilPercent: 72,
-    gpuMemUsedMB: 26840,
-    gpuMemTotalMB: 40960,
-    diskUsedGB: 48.2,
-    diskTotalGB: 166.8,
-    localTxKBps: 1180,
-    localRxKBps: 4860,
-    colabOnline: true,
-    colabLatencyMs: 39,
-    proxyActive: true,
-  });
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(
+    isDesktopInitial
+      ? {
+          cpuPercent: 0,
+          memUsedGB: 0,
+          memTotalGB: 0,
+          gpuAvailable: false,
+          gpuName: '',
+          gpuUtilPercent: 0,
+          gpuMemUsedMB: 0,
+          gpuMemTotalMB: 0,
+          diskUsedGB: 0,
+          diskTotalGB: 0,
+          localTxKBps: 0,
+          localRxKBps: 0,
+          colabOnline: false,
+          colabLatencyMs: 0,
+          proxyActive: false,
+        }
+      : {
+          cpuPercent: 38,
+          memUsedGB: 24.6,
+          memTotalGB: 83.5,
+          gpuAvailable: true,
+          gpuName: 'NVIDIA A100-SXM4-40GB',
+          gpuUtilPercent: 72,
+          gpuMemUsedMB: 26840,
+          gpuMemTotalMB: 40960,
+          diskUsedGB: 48.2,
+          diskTotalGB: 166.8,
+          localTxKBps: 1180,
+          localRxKBps: 4860,
+          colabOnline: true,
+          colabLatencyMs: 39,
+          proxyActive: true,
+        },
+  );
 
   const idCounter = useRef(100);
   const nextId = (prefix: string) => `${prefix}-${idCounter.current++}`;
+  const openedAuthJobsRef = useRef<Set<string>>(new Set());
 
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -579,17 +603,22 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           browserProfileDirectory: payload.browserProfileDirectory || undefined,
           logs: [`已拦截授权链接，正在用原生 Chrome 打开…`],
         };
+        const authKey = payload.mountJobId || payload.authUrl;
+        const alreadyOpened = authKey ? openedAuthJobsRef.current.has(authKey) : false;
+        if (authKey) openedAuthJobsRef.current.add(authKey);
         setMountJob((prev) => ({
           ...job,
           logs: [...(prev?.logs ?? []), ...job.logs],
         }));
-        void getPlatformBridge().openAuthWindow({
-          accountId: payload.accountId,
-          url: payload.authUrl,
-          mode: 'chrome',
-          browser: payload.browser || undefined,
-          profileDirectory: payload.browserProfileDirectory || undefined,
-        });
+        if (!alreadyOpened && payload.authUrl) {
+          void getPlatformBridge().openAuthWindow({
+            accountId: payload.accountId,
+            url: payload.authUrl,
+            mode: 'chrome',
+            browser: payload.browser || undefined,
+            profileDirectory: payload.browserProfileDirectory || undefined,
+          });
+        }
       } else if (type === 'drive_mounted') {
         setMountJob((prev) =>
           prev && prev.jobId === payload.mountJobId

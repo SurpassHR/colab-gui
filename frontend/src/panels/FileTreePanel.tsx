@@ -45,6 +45,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
   } = useDemo();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['/content', '/content/drive', '/content/drive/MyDrive', '/content/workspace']));
   const loadingDirsRef = useRef<Set<string>>(new Set());
+  const attemptedDirsRef = useRef<Set<string>>(new Set());
   const [dragTarget, setDragTarget] = useState<string | null>(null);
   const [menuEntry, setMenuEntry] = useState<FileEntry | null>(null);
 
@@ -59,8 +60,24 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
       const te = e as ToggleEvent;
       if (te.newState === 'closed') setMenuEntry(null);
     };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!pop.matches(':popover-open')) return;
+      if (e.target instanceof Node && pop.contains(e.target)) return;
+      pop.hidePopover();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && pop.matches(':popover-open')) {
+        pop.hidePopover();
+      }
+    };
     pop.addEventListener('toggle', onToggle);
-    return () => pop.removeEventListener('toggle', onToggle);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      pop.removeEventListener('toggle', onToggle);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   const toggleDir = (dirPath: string) => {
@@ -72,6 +89,8 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
       return next;
     });
     if (willOpen && isLiveMode) {
+      const key = `${activeAccount?.id ?? ''}::${activeSession?.name ?? ''}::${dirPath}`;
+      attemptedDirsRef.current.delete(key);
       void loadDir(dirPath);
     }
   };
@@ -83,7 +102,12 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
     const walk = (entries: FileEntry[]) => {
       for (const entry of entries) {
         if (entry.type !== 'directory' || !expanded.has(entry.path)) continue;
-        if (entry.children === undefined && !loadingDirsRef.current.has(`${sessionKey}::${entry.path}`)) {
+        const key = `${sessionKey}::${entry.path}`;
+        if (
+          entry.children === undefined &&
+          !loadingDirsRef.current.has(key) &&
+          !attemptedDirsRef.current.has(key)
+        ) {
           dirsToLoad.push(entry.path);
         }
         if (entry.children) walk(entry.children);
@@ -93,6 +117,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
     for (const dir of dirsToLoad) {
       const key = `${sessionKey}::${dir}`;
       loadingDirsRef.current.add(key);
+      attemptedDirsRef.current.add(key);
       void loadDir(dir).finally(() => loadingDirsRef.current.delete(key));
     }
   }, [activeAccount?.id, activeSession?.name, expanded, fileTree, isLiveMode, loadDir]);
@@ -107,8 +132,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
     pop.style.left = `${clampedX}px`;
     pop.style.top = `${clampedY}px`;
     try {
-      if (pop.matches(':popover-open')) pop.hidePopover();
-      pop.showPopover();
+      if (!pop.matches(':popover-open')) pop.showPopover();
     } catch {
       pop.classList.add(':popover-open');
     }
@@ -239,7 +263,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
           ) : (
             <FileIcon className="h-3.5 w-3.5 shrink-0 text-text-secondary" />
           )}
-          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{entry.name}</span>
+          <span className="min-w-0 flex-1 truncate text-[12px]">{entry.name}</span>
           {entry.isDriveRoot && (
             <span className="shrink-0 rounded bg-teal-soft px-1 py-0.5 text-[9.5px] font-medium text-teal-accent">
               Drive
@@ -299,10 +323,10 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
                 disabled={!activeSession || activeSession.remoteOnly}
                 onClick={() => fileInputRef.current?.click()}
                 title="上传本地文件到 /content"
-                className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-text-secondary transition-colors hover:bg-hover hover:text-amber-accent disabled:cursor-not-allowed disabled:opacity-45"
+                aria-label="上传本地文件到 /content"
+                className="flex h-6 w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-hover hover:text-amber-accent disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Upload className="h-3 w-3" />
-                上传文件
               </button>
             </>
           ) : (
@@ -310,10 +334,10 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
               type="button"
               onClick={simulateUpload}
               title="模拟上传演示文件到 /content/workspace"
-              className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-text-secondary transition-colors hover:bg-hover hover:text-amber-accent"
+              aria-label="模拟上传演示文件到 /content/workspace"
+              className="flex h-6 w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-hover hover:text-amber-accent"
             >
               <Upload className="h-3 w-3" />
-              模拟上传
             </button>
           )}
           <button
@@ -362,7 +386,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
 
       {/* Invisible anchor + native popover context menu */}
       <span ref={anchorRef} className="pointer-events-none fixed h-0 w-0" />
-      <div ref={popoverRef} popover="auto" className="colab-popover fixed">
+      <div ref={popoverRef} popover="manual" className="colab-popover fixed">
         {menuEntry?.type === 'file' && (
           <>
             <button
