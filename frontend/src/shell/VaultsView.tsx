@@ -170,11 +170,11 @@ export function VaultsView({
     Boolean(telemetry.requestedAccelerator) && telemetry.acceleratorMatch === false;
 
   const navItems: Array<{ id: VaultNavId; icon: React.ReactNode; label: string; badge?: number }> = [
-    { id: 'hosts', icon: <Server className="h-4 w-4" />, label: '会话与账号', badge: allSessions.length },
-    { id: 'ports', icon: <Globe className="h-4 w-4" />, label: '端口转发', badge: forwards.length },
-    { id: 'templates', icon: <Rocket className="h-4 w-4" />, label: '应用模板', badge: templates.length },
-    { id: 'network', icon: <Activity className="h-4 w-4" />, label: '网络与代理' },
-    { id: 'mcp', icon: <Terminal className="h-4 w-4" />, label: 'MCP 与日志' },
+    { id: 'hosts', icon: <Server className="h-4 w-4 shrink-0" />, label: '会话与账号', badge: allSessions.length },
+    { id: 'ports', icon: <Globe className="h-4 w-4 shrink-0" />, label: '端口转发', badge: forwards.length },
+    { id: 'templates', icon: <Rocket className="h-4 w-4 shrink-0" />, label: '应用模板', badge: templates.length },
+    { id: 'network', icon: <Activity className="h-4 w-4 shrink-0" />, label: '网络与代理' },
+    { id: 'mcp', icon: <Terminal className="h-4 w-4 shrink-0" />, label: 'MCP 与日志' },
   ];
 
   const handleOpenWeb = async (
@@ -196,7 +196,7 @@ export function VaultsView({
     <div className="flex min-h-0 flex-1 overflow-hidden bg-canvas text-text-primary">
       {/* Left slim collapsible nav rail */}
       <aside
-        className={`flex shrink-0 flex-col border-r border-[#252c38] bg-[#151920] transition-all ${
+        className={`flex shrink-0 flex-col overflow-hidden border-r border-[#252c38] bg-[#151920] transition-[width] duration-150 ease-out ${
           collapsed ? 'w-14' : 'w-48'
         }`}
       >
@@ -206,7 +206,7 @@ export function VaultsView({
           }`}
         >
           {!collapsed && (
-            <span className="text-xs font-semibold tracking-tight text-text-secondary">
+            <span className="whitespace-nowrap text-xs font-semibold tracking-tight text-text-secondary">
               资源中心
             </span>
           )}
@@ -215,13 +215,13 @@ export function VaultsView({
             onClick={() => setCollapsed((v) => !v)}
             title={collapsed ? '展开导航' : '收起导航'}
             aria-label={collapsed ? '展开导航' : '收起导航'}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-hover hover:text-text-primary"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-hover hover:text-text-primary"
           >
-            <PanelLeft className="h-4 w-4" />
+            <PanelLeft className="h-4 w-4 shrink-0" />
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 px-2 py-1">
+        <nav className="flex-1 space-y-1 overflow-hidden px-2 py-1">
           {navItems.map((item) => {
             const active = nav === item.id;
             return (
@@ -230,18 +230,18 @@ export function VaultsView({
                 type="button"
                 onClick={() => setNav(item.id)}
                 title={item.label}
-                className={`flex h-9 w-full items-center rounded-lg text-xs font-medium transition-colors ${
+                className={`flex h-9 w-full min-w-0 items-center overflow-hidden whitespace-nowrap rounded-lg text-xs font-medium transition-colors ${
                   collapsed ? 'justify-center' : 'gap-2.5 px-2.5'
                 } ${
                   active
-                    ? 'bg-raised text-text-primary ring-1 ring-[#323c4c]'
+                    ? 'bg-raised text-text-primary ring-1 ring-inset ring-[#323c4c]'
                     : 'text-text-secondary hover:bg-hover/70 hover:text-text-primary'
                 }`}
               >
                 {item.icon}
-                {!collapsed && <span className="truncate">{item.label}</span>}
+                {!collapsed && <span className="whitespace-nowrap">{item.label}</span>}
                 {!collapsed && item.badge !== undefined && item.badge > 0 && (
-                  <span className="ml-auto rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-text-muted">
+                  <span className="ml-auto shrink-0 rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-text-muted">
                     {item.badge}
                   </span>
                 )}
@@ -250,17 +250,17 @@ export function VaultsView({
           })}
         </nav>
 
-        <div className="border-t border-[#252c38] p-2">
+        <div className="overflow-hidden border-t border-[#252c38] p-2">
           <button
             type="button"
             onClick={onOpenSettings}
             title="打开设置"
-            className={`flex h-9 w-full items-center rounded-lg text-xs font-medium text-text-secondary transition-colors hover:bg-hover/70 hover:text-text-primary ${
+            className={`flex h-9 w-full min-w-0 items-center overflow-hidden whitespace-nowrap rounded-lg text-xs font-medium text-text-secondary transition-colors hover:bg-hover/70 hover:text-text-primary ${
               collapsed ? 'justify-center' : 'gap-2.5 px-2.5'
             }`}
           >
-            <Settings className="h-4 w-4" />
-            {!collapsed && <span>设置</span>}
+            <Settings className="h-4 w-4 shrink-0" />
+            {!collapsed && <span className="whitespace-nowrap">设置</span>}
           </button>
         </div>
       </aside>
