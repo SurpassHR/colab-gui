@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Cpu, HardDrive, Loader2, Rocket } from 'lucide-react';
 import type { Accelerator, AppTemplate, DeploymentInfo, TemplateParam } from '../api/types';
 import { ModalDialog } from '../components/ModalDialog';
@@ -89,6 +89,8 @@ export function NewSessionModal({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitLabel, setSubmitLabel] = useState('');
+  const [createdSession, setCreatedSession] = useState<{ accountId: string; name: string } | null>(null);
+  const submitAttemptRef = useRef(0);
 
   const selectedTemplate = useMemo(() => {
     if (templates.length === 0) return undefined;
@@ -118,13 +120,17 @@ export function NewSessionModal({
   useEffect(() => {
     if (open && defaultAccountId) {
       setAccountId(defaultAccountId);
-    } else if (open && !accountId && accounts[0]?.id) {
-      setAccountId(accounts[0].id);
     }
-  }, [open, defaultAccountId, accountId, accounts]);
+  }, [open, defaultAccountId]);
+
+  useEffect(() => {
+    if (!open) return;
+    setAccountId((prev) => prev || accounts[0]?.id || '');
+  }, [open, accounts]);
 
   useEffect(() => {
     if (!open) {
+      submitAttemptRef.current += 1;
       setMode('blank');
       setName('');
       setNameDirty(false);
@@ -135,8 +141,21 @@ export function NewSessionModal({
       setError(null);
       setSubmitting(false);
       setSubmitLabel('');
+      setCreatedSession(null);
     }
   }, [open]);
+
+  useEffect(() => {
+    return () => {
+      submitAttemptRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (open && mode === 'template' && selectedTemplate && !selectedTemplateId) {
+      applyTemplateDefaults(selectedTemplate, nameDirty);
+    }
+  }, [open, mode, selectedTemplate, selectedTemplateId, nameDirty, applyTemplateDefaults]);
 
   const handleModeChange = (nextMode: CreationMode) => {
     if (nextMode === mode) return;
@@ -149,6 +168,7 @@ export function NewSessionModal({
       }
     } else {
       setParamValues({});
+      setCreatedSession(null);
     }
   };
 
@@ -217,29 +237,58 @@ export function NewSessionModal({
 
       setError(null);
       setSubmitting(true);
-      setSubmitLabel('正在申请会话…');
+      const attemptId = submitAttemptRef.current + 1;
+      submitAttemptRef.current = attemptId;
+      const isStale = () => submitAttemptRef.current !== attemptId;
+
       try {
-        const session = await createSession(accountId, name, accelerator, highMem);
-        if (!session) {
-          setError('申请会话失败，请检查账号状态或稍后重试。');
-          return;
+        let activeSession =
+          createdSession && createdSession.accountId === accountId ? createdSession : null;
+
+        if (!activeSession) {
+          setSubmitLabel('正在申请会话…');
+          let session: Awaited<ReturnType<typeof createSession>>;
+          try {
+            session = await createSession(accountId, name, accelerator, highMem);
+          } catch (err) {
+            if (!isStale()) setError(formatError(err));
+            return;
+          }
+          if (isStale()) return;
+          if (!session) {
+            setError('申请会话失败，请检查账号状态或稍后重试。');
+            return;
+          }
+          activeSession = { accountId, name: session.name };
+          setCreatedSession(activeSession);
         }
+
         setSubmitLabel('正在启动部署…');
-        const deployment = await deployTemplate(accountId, session.name, {
-          templateId: selectedTemplate.id,
-          ...(Object.keys(deployParams).length > 0 ? { params: deployParams } : {}),
-        });
-        if (!deployment) {
-          setError(`会话 ${session.name} 已创建，但启动模板部署失败。`);
+        let deployment: Awaited<ReturnType<typeof deployTemplate>>;
+        try {
+          deployment = await deployTemplate(activeSession.accountId, activeSession.name, {
+            templateId: selectedTemplate.id,
+            ...(Object.keys(deployParams).length > 0 ? { params: deployParams } : {}),
+          });
+        } catch (err) {
+          if (!isStale()) {
+            setError(`会话 ${activeSession.name} 已创建，但启动模板部署失败：${formatError(err)}`);
+          }
           return;
         }
+        if (isStale()) return;
+        if (!deployment) {
+          setError(`会话 ${activeSession.name} 已创建，但启动模板部署失败。`);
+          return;
+        }
+        setCreatedSession(null);
         onDeploymentStarted?.(deployment);
         onClose();
-      } catch (err) {
-        setError(formatError(err));
       } finally {
-        setSubmitting(false);
-        setSubmitLabel('');
+        if (!isStale()) {
+          setSubmitting(false);
+          setSubmitLabel('');
+        }
       }
       return;
     }
@@ -247,18 +296,24 @@ export function NewSessionModal({
     setError(null);
     setSubmitting(true);
     setSubmitLabel('正在申请会话…');
+    const attemptId = submitAttemptRef.current + 1;
+    submitAttemptRef.current = attemptId;
+    const isStale = () => submitAttemptRef.current !== attemptId;
     try {
       const session = await createSession(accountId, name, accelerator, highMem);
+      if (isStale()) return;
       if (!session) {
         setError('申请会话失败，请检查账号状态或稍后重试。');
         return;
       }
       onClose();
     } catch (err) {
-      setError(formatError(err));
+      if (!isStale()) setError(formatError(err));
     } finally {
-      setSubmitting(false);
-      setSubmitLabel('');
+      if (!isStale()) {
+        setSubmitting(false);
+        setSubmitLabel('');
+      }
     }
   };
 
@@ -368,7 +423,10 @@ export function NewSessionModal({
             <label className="block text-xs font-medium text-text-secondary">所属 Google 账号</label>
             <Select
               value={accountId}
-              onChange={setAccountId}
+              onChange={(nextAccountId) => {
+                setAccountId(nextAccountId);
+                setCreatedSession(null);
+              }}
               options={accounts.map((a) => ({
                 value: a.id,
                 label: `${a.email} (${a.usage.paidComputeUnitsBalance.toFixed(1)} CU)`,
@@ -385,6 +443,7 @@ export function NewSessionModal({
               onChange={(e) => {
                 setName(e.target.value);
                 setNameDirty(true);
+                setCreatedSession(null);
               }}
               placeholder="例如：my-session"
               className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
@@ -402,7 +461,10 @@ export function NewSessionModal({
                   key={item.id}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => setAccelerator(item.id)}
+                  onClick={() => {
+                    setAccelerator(item.id);
+                    setCreatedSession(null);
+                  }}
                   className={`rounded-md px-2.5 py-2 text-left transition-colors ${
                     selected
                       ? 'bg-amber-soft text-text-primary'
@@ -425,7 +487,10 @@ export function NewSessionModal({
           <input
             type="checkbox"
             checked={highMem}
-            onChange={(e) => setHighMem(e.target.checked)}
+            onChange={(e) => {
+              setHighMem(e.target.checked);
+              setCreatedSession(null);
+            }}
             className="h-4 w-4 accent-amber-accent"
           />
         </label>

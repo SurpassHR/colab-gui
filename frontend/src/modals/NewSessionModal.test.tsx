@@ -21,6 +21,20 @@ const MOCK_ACCOUNTS: Account[] = [
     },
     sessions: [],
   },
+  {
+    id: 'acc-bob',
+    email: 'bob.research@gmail.com',
+    displayName: 'Bob Zhang',
+    initials: 'BZ',
+    avatarColor: '#2dd4bf',
+    usage: {
+      paidComputeUnitsBalance: 64.5,
+      consumptionRateHourly: 0,
+      assignmentsCount: 0,
+      fetchedAt: '2027-01-01T00:00:00Z',
+    },
+    sessions: [],
+  },
 ];
 
 const MOCK_COMFYUI: AppTemplate = {
@@ -414,6 +428,165 @@ describe('NewSessionModal', () => {
           API_KEY: 'sk-test-123',
         },
       });
+    });
+  });
+
+  it('keeps manually selected account when defaultAccountId is set', async () => {
+    mockCreateSession.mockResolvedValue({ ...CREATED_SESSION, accountId: 'acc-bob', name: 'bob-sess' });
+    mockDeployTemplate.mockResolvedValue({ ...STARTED_DEPLOYMENT, accountId: 'acc-bob', sessionName: 'bob-sess' });
+
+    const { rerender } = render(
+      <NewSessionModal open={true} defaultAccountId="acc-alice" onClose={vi.fn()} />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /alice\.ml@gmail\.com/ }));
+    fireEvent.click(screen.getByRole('option', { name: /bob\.research@gmail\.com/ }));
+    expect(screen.getByRole('button', { name: /bob\.research@gmail\.com/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '申请会话' }));
+    await waitFor(() => {
+      expect(mockCreateSession).toHaveBeenCalledWith('acc-bob', '', 'T4', false);
+    });
+
+    mockCreateSession.mockClear();
+    rerender(<NewSessionModal open={false} defaultAccountId="acc-alice" onClose={vi.fn()} />);
+    rerender(<NewSessionModal open={true} defaultAccountId="acc-alice" onClose={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '模板创建' }));
+    fireEvent.click(screen.getByRole('button', { name: /alice\.ml@gmail\.com/ }));
+    fireEvent.click(screen.getByRole('option', { name: /bob\.research@gmail\.com/ }));
+    expect(screen.getByRole('button', { name: /bob\.research@gmail\.com/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '申请并部署' }));
+    await waitFor(() => {
+      expect(mockCreateSession).toHaveBeenCalledWith('acc-bob', expect.stringMatching(/^comfyui-/), 'L4', false);
+      expect(mockDeployTemplate).toHaveBeenCalledWith(
+        'acc-bob',
+        'bob-sess',
+        expect.objectContaining({ templateId: 'comfyui' }),
+      );
+    });
+  });
+
+  it('reuses created session on retry after deployTemplate returns null or rejects', async () => {
+    const onClose = vi.fn();
+    const onDeploymentStarted = vi.fn();
+    mockCreateSession.mockResolvedValue(CREATED_SESSION);
+    mockDeployTemplate
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error('ssh refused'))
+      .mockResolvedValueOnce(STARTED_DEPLOYMENT);
+
+    render(
+      <NewSessionModal
+        open={true}
+        defaultAccountId="acc-alice"
+        onClose={onClose}
+        onDeploymentStarted={onDeploymentStarted}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '模板创建' }));
+    fireEvent.click(screen.getByRole('button', { name: '申请并部署' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('comfyui-01');
+    });
+    expect(mockCreateSession).toHaveBeenCalledTimes(1);
+    expect(mockDeployTemplate).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '申请并部署' }));
+    await waitFor(() => {
+      const alertText = screen.getByRole('alert').textContent ?? '';
+      expect(alertText).toContain('comfyui-01');
+      expect(alertText).toContain('ssh refused');
+    });
+    expect(mockCreateSession).toHaveBeenCalledTimes(1);
+    expect(mockDeployTemplate).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole('button', { name: '申请并部署' }));
+    await waitFor(() => {
+      expect(onDeploymentStarted).toHaveBeenCalledWith(STARTED_DEPLOYMENT);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(mockCreateSession).toHaveBeenCalledTimes(1);
+    expect(mockDeployTemplate).toHaveBeenCalledTimes(3);
+  });
+
+  it('ignores stale in-flight submit results after closing modal', async () => {
+    const onClose = vi.fn();
+    const onDeploymentStarted = vi.fn();
+    let resolveSession!: (s: SessionInfo | null) => void;
+    mockCreateSession.mockImplementation(
+      () =>
+        new Promise<SessionInfo | null>((resolve) => {
+          resolveSession = resolve;
+        }),
+    );
+    mockDeployTemplate.mockResolvedValue(STARTED_DEPLOYMENT);
+
+    const { rerender } = render(
+      <NewSessionModal
+        open={true}
+        defaultAccountId="acc-alice"
+        onClose={onClose}
+        onDeploymentStarted={onDeploymentStarted}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '模板创建' }));
+    fireEvent.click(screen.getByRole('button', { name: '申请并部署' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /正在申请会话…/ })).toBeTruthy();
+    });
+
+    rerender(
+      <NewSessionModal
+        open={false}
+        defaultAccountId="acc-alice"
+        onClose={onClose}
+        onDeploymentStarted={onDeploymentStarted}
+      />,
+    );
+    rerender(
+      <NewSessionModal
+        open={true}
+        defaultAccountId="acc-alice"
+        onClose={onClose}
+        onDeploymentStarted={onDeploymentStarted}
+      />,
+    );
+
+    resolveSession(CREATED_SESSION);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(mockDeployTemplate).not.toHaveBeenCalled();
+    expect(onDeploymentStarted).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('applies template defaults when templates load asynchronously in template mode', async () => {
+    mockTemplates = [];
+
+    const { rerender } = render(
+      <NewSessionModal open={true} defaultAccountId="acc-alice" onClose={vi.fn()} />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '模板创建' }));
+    expect(screen.getByText(/暂无可用模板/)).toBeTruthy();
+
+    mockTemplates = [MOCK_COMFYUI];
+    rerender(<NewSessionModal open={true} defaultAccountId="acc-alice" onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /L4 GPU/ }).getAttribute('aria-pressed')).toBe('true');
+      const nameInput = screen.getByPlaceholderText('例如：my-session') as HTMLInputElement;
+      expect(nameInput.value.startsWith('comfyui-')).toBe(true);
+      const extraArgsInput = screen.getByLabelText(/额外启动参数/) as HTMLInputElement;
+      expect(extraArgsInput.value).toBe('--preview-method auto');
+      const managerCheckbox = screen.getByLabelText(/安装 ComfyUI-Manager/) as HTMLInputElement;
+      expect(managerCheckbox.checked).toBe(true);
     });
   });
 });
