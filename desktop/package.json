@@ -65,12 +65,16 @@
       ],
       "icon": "assets/icon.icns",
       "category": "public.app-category.developer-tools",
+      "compression": "normal",
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
       "binaries": [
         "Contents/Resources/backend/colab-gui-server"
       ]
+    },
+    "dmg": {
+      "format": "UDBZ"
     },
     "linux": {
       "target": [
