@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, nativeImage, session, shell } from 'electron';
 import {
@@ -316,6 +317,76 @@ function registerIPC() {
     }
     return true;
   });
+
+  ipcMain.handle('colab:fs-home', () => os.homedir());
+
+  ipcMain.handle('colab:fs-list', async (_evt, rawDirPath: string) => {
+    const dirPath = path.resolve(rawDirPath || os.homedir());
+    const dirents = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    const entries = await Promise.all(
+      dirents.map(async (dirent) => {
+        const fullPath = path.join(dirPath, dirent.name);
+        let isDir = dirent.isDirectory();
+        let size = 0;
+        let modifiedAt = '';
+        try {
+          const stat = await fs.promises.stat(fullPath);
+          isDir = stat.isDirectory();
+          size = isDir ? 0 : stat.size;
+          const d = stat.mtime;
+          const pad = (n: number) => String(n).padStart(2, '0');
+          modifiedAt = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        } catch {
+          // Broken symlink or unreadable file; keep entry visible without crashing
+        }
+        return {
+          name: dirent.name,
+          path: fullPath,
+          type: isDir ? ('directory' as const) : ('file' as const),
+          size,
+          modifiedAt,
+        };
+      }),
+    );
+    const parent = path.dirname(dirPath);
+    return {
+      path: dirPath,
+      parent: parent !== dirPath ? parent : null,
+      entries,
+    };
+  });
+
+  ipcMain.handle('colab:fs-read-file', async (_evt, rawFilePath: string) => {
+    const filePath = path.resolve(rawFilePath);
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile()) {
+      throw new Error('只能上传普通文件');
+    }
+    const maxBytes = 200 * 1024 * 1024;
+    if (stat.size > maxBytes) {
+      throw new Error('文件超过 200 MB，请使用终端工具传输');
+    }
+    const buf = await fs.promises.readFile(filePath);
+    return {
+      name: path.basename(filePath),
+      size: stat.size,
+      bytes: new Uint8Array(buf),
+    };
+  });
+
+  ipcMain.handle(
+    'colab:fs-save-file',
+    async (_evt, opts: { targetDir: string; fileName: string; bytes: Uint8Array }) => {
+      const targetDir = path.resolve(opts.targetDir || os.homedir());
+      const safeName = path.basename(opts.fileName || 'download');
+      if (!safeName || safeName === '.' || safeName === '..') {
+        throw new Error('无效的文件名');
+      }
+      const dest = path.join(targetDir, safeName);
+      await fs.promises.writeFile(dest, Buffer.from(opts.bytes));
+      return { path: dest };
+    },
+  );
 }
 
 async function openSettingsWindow(): Promise<void> {

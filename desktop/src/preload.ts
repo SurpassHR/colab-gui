@@ -49,6 +49,11 @@ contextBridge.exposeInMainWorld('colabDesktop', {
     return () => ipcRenderer.removeListener('colab:settings-updated', listener);
   },
   getAppVersion: () => ipcRenderer.invoke('colab:get-app-version'),
+  getHomeDir: () => ipcRenderer.invoke('colab:fs-home'),
+  listLocalDir: (dirPath: string) => ipcRenderer.invoke('colab:fs-list', dirPath),
+  readLocalFile: (filePath: string) => ipcRenderer.invoke('colab:fs-read-file', filePath),
+  saveLocalFile: (opts: { targetDir: string; fileName: string; bytes: Uint8Array }) =>
+    ipcRenderer.invoke('colab:fs-save-file', opts),
   checkForUpdates: () => ipcRenderer.invoke('colab:update-check'),
   downloadUpdate: () => ipcRenderer.invoke('colab:update-download'),
   installUpdate: () => ipcRenderer.invoke('colab:update-install'),

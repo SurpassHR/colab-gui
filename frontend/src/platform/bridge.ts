@@ -7,6 +7,20 @@ export interface AuthWindowResult {
   usedFallback?: boolean;
 }
 
+export interface LocalFsEntry {
+  name: string;
+  path: string;
+  type: 'file' | 'directory';
+  size: number;
+  modifiedAt: string;
+}
+
+export interface LocalDirListing {
+  path: string;
+  parent: string | null;
+  entries: LocalFsEntry[];
+}
+
 export interface PlatformBridge {
   isDesktop: boolean;
   platform: string;
@@ -42,6 +56,14 @@ export interface PlatformBridge {
   notifySettingsUpdated: (nextSettings: Record<string, unknown>) => Promise<void>;
   onSettingsUpdated: (callback: (nextSettings: Record<string, unknown>) => void) => () => void;
   getAppVersion: () => Promise<string>;
+  getHomeDir: () => Promise<string>;
+  listLocalDir: (dirPath: string) => Promise<LocalDirListing>;
+  readLocalFile: (filePath: string) => Promise<{ name: string; size: number; bytes: Uint8Array }>;
+  saveLocalFile: (opts: {
+    targetDir: string;
+    fileName: string;
+    bytes: Uint8Array;
+  }) => Promise<{ path: string }>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
   downloadUpdate: () => Promise<boolean>;
   installUpdate: () => Promise<boolean>;
@@ -82,6 +104,14 @@ declare global {
       notifySettingsUpdated?: (nextSettings: Record<string, unknown>) => Promise<boolean>;
       onSettingsUpdated?: (callback: (nextSettings: Record<string, unknown>) => void) => () => void;
       getAppVersion: () => Promise<string>;
+      getHomeDir?: () => Promise<string>;
+      listLocalDir?: (dirPath: string) => Promise<LocalDirListing>;
+      readLocalFile?: (filePath: string) => Promise<{ name: string; size: number; bytes: Uint8Array }>;
+      saveLocalFile?: (opts: {
+        targetDir: string;
+        fileName: string;
+        bytes: Uint8Array;
+      }) => Promise<{ path: string }>;
       checkForUpdates: () => Promise<UpdateCheckResult>;
       downloadUpdate: () => Promise<boolean>;
       installUpdate: () => Promise<boolean>;
@@ -152,6 +182,18 @@ const browserFallbackBridge: PlatformBridge = {
   async getAppVersion() {
     return '';
   },
+  async getHomeDir() {
+    return '';
+  },
+  async listLocalDir() {
+    return { path: '', parent: null, entries: [] };
+  },
+  async readLocalFile() {
+    throw new Error('仅桌面端支持读取本地目录');
+  },
+  async saveLocalFile() {
+    throw new Error('仅桌面端支持直接写入本地目录');
+  },
   async checkForUpdates() {
     return { status: 'disabled' };
   },
@@ -208,6 +250,26 @@ export function getPlatformBridge(): PlatformBridge {
         typeof d.onSettingsUpdated === 'function' ? d.onSettingsUpdated(callback) : () => {},
       getAppVersion: async () =>
         typeof d.getAppVersion === 'function' ? d.getAppVersion() : '',
+      getHomeDir: async () =>
+        typeof d.getHomeDir === 'function' ? d.getHomeDir() : '',
+      listLocalDir: async (dirPath) => {
+        if (typeof d.listLocalDir !== 'function') {
+          return { path: '', parent: null, entries: [] };
+        }
+        return d.listLocalDir(dirPath);
+      },
+      readLocalFile: async (filePath) => {
+        if (typeof d.readLocalFile !== 'function') {
+          throw new Error('仅桌面端支持读取本地文件');
+        }
+        return d.readLocalFile(filePath);
+      },
+      saveLocalFile: async (opts) => {
+        if (typeof d.saveLocalFile !== 'function') {
+          throw new Error('仅桌面端支持直接保存至本地目录');
+        }
+        return d.saveLocalFile(opts);
+      },
       checkForUpdates: async () =>
         typeof d.checkForUpdates === 'function' ? d.checkForUpdates() : { status: 'disabled' },
       downloadUpdate: async () =>

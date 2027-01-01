@@ -4,8 +4,6 @@ import type { AppSettings, DeploymentInfo, FileEntry, UpdateStatus } from './api
 import { DemoProvider, useDemo } from './demo/mockStore';
 import { getPlatformBridge } from './platform/bridge';
 import { DeployLogPanel } from './panels/DeployLogPanel';
-import { FilePreviewPanel } from './panels/FilePreviewPanel';
-import { FileTreePanel } from './panels/FileTreePanel';
 import { AddAccountModal } from './modals/AddAccountModal';
 import { DriveMountModal } from './modals/DriveMountModal';
 import { McpConfigModal } from './modals/McpConfigModal';
@@ -16,6 +14,7 @@ import { UpdatePrompt } from './components/UpdatePrompt';
 import { TopTabBar, sessionTabKey, type WorkspaceTab } from './shell/TopTabBar';
 import { VaultsView } from './shell/VaultsView';
 import { SessionWorkspace } from './shell/SessionWorkspace';
+import { SftpWorkspace } from './shell/SftpWorkspace';
 import type { DrawerTabId } from './shell/SessionDrawer';
 
 const SHELL_STATE_KEY = 'colab-gui:shell-state:v1';
@@ -233,25 +232,10 @@ function Workbench() {
         )}
 
         {activeTab.kind === 'sftp' && (
-          <div className="flex min-h-0 flex-1 overflow-hidden bg-canvas">
-            <div
-              className={`flex min-h-0 flex-col overflow-hidden border-r border-[#252c38] ${
-                sftpPreview ? 'w-[340px] max-w-[42vw] shrink-0' : 'flex-1'
-              }`}
-            >
-              <FileTreePanel onOpenPreview={openFilePreview} />
-            </div>
-            {sftpPreview && (
-              <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-                <FilePreviewPanel
-                  entry={sftpPreview.entry}
-                  accountId={sftpPreview.accountId}
-                  sessionName={sftpPreview.sessionName}
-                  onClose={() => setSftpPreview(null)}
-                />
-              </div>
-            )}
-          </div>
+          <SftpWorkspace
+            initialPreview={sftpPreview}
+            onClearInitialPreview={() => setSftpPreview(null)}
+          />
         )}
 
         {activeTab.kind === 'session' && (
