@@ -17,11 +17,13 @@ import (
 	"github.com/xmsthc/colab-gui/backend/internal/browserimport"
 	"github.com/xmsthc/colab-gui/backend/internal/colab"
 	"github.com/xmsthc/colab-gui/backend/internal/config"
+	"github.com/xmsthc/colab-gui/backend/internal/deploy"
 	"github.com/xmsthc/colab-gui/backend/internal/drivemount"
 	"github.com/xmsthc/colab-gui/backend/internal/files"
 	"github.com/xmsthc/colab-gui/backend/internal/ports"
 	"github.com/xmsthc/colab-gui/backend/internal/sshbus"
 	"github.com/xmsthc/colab-gui/backend/internal/telemetry"
+	"github.com/xmsthc/colab-gui/backend/internal/templates"
 	"github.com/xmsthc/colab-gui/backend/internal/terminal"
 )
 
@@ -32,28 +34,39 @@ type Options struct {
 }
 
 type Server struct {
-	store     *config.Store
-	token     string
-	hub       *EventHub
-	runner    *colab.Runner
-	oauth     *colab.OAuthManager
-	mounts    *drivemount.Manager
-	sshBus    *sshbus.Bus
-	terminals *terminal.Manager
-	ports     *ports.Manager
-	files     *files.Service
-	telemetry *telemetry.Collector
-	handler   http.Handler
-	mcpURL    string
-	mcpMu     sync.Mutex
-	mcpStats  mcpStatsState
+	store        *config.Store
+	token        string
+	hub          *EventHub
+	runner       *colab.Runner
+	oauth        *colab.OAuthManager
+	mounts       *drivemount.Manager
+	sshBus       *sshbus.Bus
+	terminals    *terminal.Manager
+	ports        *ports.Manager
+	templates    *templates.Store
+	templatesErr error
+	deploys      *deploy.Manager
+	files        *files.Service
+	telemetry    *telemetry.Collector
+	handler      http.Handler
+	mcpURL       string
+	mcpMu        sync.Mutex
+	mcpStats     mcpStatsState
 }
 
 func New(opts Options) *Server {
 	hub := NewEventHub()
 	runner := colab.NewRunner(opts.Store)
 	oauth := colab.NewOAuthManager(opts.Store, runner.ColabBinary)
+	tplStore, tplErr := templates.NewStore(opts.Store.TemplatesDir())
+	if tplErr != nil {
+		fmt.Fprintf(os.Stderr, "[templates] init store failed: %v\n", tplErr)
+	}
+	var deploys *deploy.Manager
 	mounts := drivemount.NewManager(runner, opts.Store, func(e drivemount.Event) {
+		if m, ok := e.Data.(map[string]string); ok && deploys != nil {
+			deploys.HandleDriveEvent(e.Type, m)
+		}
 		hub.Publish(Event{Type: e.Type, Data: e.Data})
 	})
 	bus := sshbus.NewBus(runner, opts.Store)
@@ -61,7 +74,11 @@ func New(opts Options) *Server {
 	portsMgr := ports.NewManager(bus, opts.Store, func(evtType string, data any) {
 		hub.Publish(Event{Type: evtType, Data: data})
 	})
+	deploys = deploy.NewManager(tplStore, bus, mounts, portsMgr, func(evtType string, data any) {
+		hub.Publish(Event{Type: evtType, Data: data})
+	})
 	bus.OnDisconnect(func(accountID, sessionName string) {
+		deploys.HandleSessionDisconnect(accountID, sessionName)
 		portsMgr.CleanupSession(accountID, sessionName)
 		hub.Publish(Event{Type: "ssh_disconnected", Data: map[string]string{
 			"accountId":   accountID,
@@ -83,18 +100,21 @@ func New(opts Options) *Server {
 	telCol := telemetry.NewCollector(opts.Store, runner, bus, portsMgr)
 
 	s := &Server{
-		store:     opts.Store,
-		token:     opts.Token,
-		hub:       hub,
-		runner:    runner,
-		oauth:     oauth,
-		mounts:    mounts,
-		sshBus:    bus,
-		terminals: termMgr,
-		ports:     portsMgr,
-		files:     filesSvc,
-		telemetry: telCol,
-		mcpURL:    opts.MCPURL,
+		store:        opts.Store,
+		token:        opts.Token,
+		hub:          hub,
+		runner:       runner,
+		oauth:        oauth,
+		mounts:       mounts,
+		sshBus:       bus,
+		terminals:    termMgr,
+		ports:        portsMgr,
+		templates:    tplStore,
+		templatesErr: tplErr,
+		deploys:      deploys,
+		files:        filesSvc,
+		telemetry:    telCol,
+		mcpURL:       opts.MCPURL,
 	}
 	s.handler = WithTokenAuth(opts.Token, s.routes())
 	return s
@@ -190,6 +210,19 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/files/upload", s.handleUploadFile)
 	mux.HandleFunc("GET /api/accounts/{id}/sessions/{name}/files/download", s.handleDownloadFile)
 	mux.HandleFunc("DELETE /api/accounts/{id}/sessions/{name}/files", s.handleDeleteFile)
+
+	// Templates & Deployments
+	mux.HandleFunc("GET /api/templates/schema", s.handleGetTemplateSchema)
+	mux.HandleFunc("GET /api/templates", s.handleListTemplates)
+	mux.HandleFunc("GET /api/templates/{id}", s.handleGetTemplate)
+	mux.HandleFunc("PUT /api/templates/{id}", s.handleUpsertTemplate)
+	mux.HandleFunc("DELETE /api/templates/{id}", s.handleDeleteTemplate)
+	mux.HandleFunc("GET /api/deployments", s.handleListDeployments)
+	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/deploy", s.handleDeployTemplate)
+	mux.HandleFunc("GET /api/deployments/{deployId}", s.handleGetDeployment)
+	mux.HandleFunc("POST /api/deployments/{deployId}/cancel", s.handleCancelDeployment)
+	mux.HandleFunc("POST /api/deployments/{deployId}/snapshot", s.handleSaveDeploymentSnapshot)
+	mux.HandleFunc("GET /api/ws/deployments/{deployId}", s.handleDeploymentWS)
 
 	// Telemetry WS
 	mux.HandleFunc("GET /api/ws/telemetry", s.handleTelemetryWS)
@@ -317,6 +350,7 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStopSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	name := r.PathValue("name")
+	s.deploys.CleanupSession(id, name)
 	s.ports.CleanupSession(id, name)
 	_ = s.sshBus.CloseSession(id, name)
 	if err := s.runner.StopSession(r.Context(), id, name); err != nil {
