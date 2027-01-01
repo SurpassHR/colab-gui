@@ -27,6 +27,9 @@ func BuildHTTPClient(proxyOverride string, timeout time.Duration) *http.Client {
 func BuildSubprocessEnv(baseEnv []string, adcPath string, proxyOverride string) []string {
 	skip := map[string]bool{
 		"GOOGLE_APPLICATION_CREDENTIALS": true,
+		"CURL_CA_BUNDLE":                 true,
+		"NO_COLOR":                       true,
+		"TERM":                           true,
 	}
 	trimmedProxy := strings.TrimSpace(proxyOverride)
 	if trimmedProxy != "" {
@@ -46,6 +49,8 @@ func BuildSubprocessEnv(baseEnv []string, adcPath string, proxyOverride string) 
 		}
 		out = append(out, kv)
 	}
+
+	out = append(out, "NO_COLOR=1", "TERM=dumb")
 
 	if adcPath != "" {
 		out = append(out, "GOOGLE_APPLICATION_CREDENTIALS="+adcPath)

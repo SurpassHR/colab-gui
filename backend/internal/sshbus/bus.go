@@ -201,6 +201,21 @@ func (b *Bus) dialColabSSH(ctx context.Context, accountID, sessionName string) (
 	if err != nil {
 		return nil, err
 	}
+	rc, err := startSSHProxy(ctx, bin, args, env, signer)
+	if err != nil && colab.LooksSSHBusy(err.Error()) {
+		forcedArgs := append([]string(nil), args...)
+		for i := range forcedArgs {
+			if forcedArgs[i] == "--identity" {
+				forcedArgs = append(forcedArgs[:i], append([]string{"--force"}, forcedArgs[i:]...)...)
+				break
+			}
+		}
+		return startSSHProxy(ctx, bin, forcedArgs, env, signer)
+	}
+	return rc, err
+}
+
+func startSSHProxy(ctx context.Context, bin string, args []string, env []string, signer ssh.Signer) (*realClient, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
@@ -286,13 +301,13 @@ type stdioConn struct {
 	cmd *exec.Cmd
 }
 
-func (s *stdioConn) Read(p []byte) (int, error)         { return s.r.Read(p) }
-func (s *stdioConn) Write(p []byte) (int, error)        { return s.w.Write(p) }
-func (s *stdioConn) LocalAddr() net.Addr                { return dummyAddr("local") }
-func (s *stdioConn) RemoteAddr() net.Addr               { return dummyAddr("colab-runtime") }
-func (s *stdioConn) SetDeadline(time.Time) error        { return nil }
-func (s *stdioConn) SetReadDeadline(time.Time) error    { return nil }
-func (s *stdioConn) SetWriteDeadline(time.Time) error   { return nil }
+func (s *stdioConn) Read(p []byte) (int, error)       { return s.r.Read(p) }
+func (s *stdioConn) Write(p []byte) (int, error)      { return s.w.Write(p) }
+func (s *stdioConn) LocalAddr() net.Addr              { return dummyAddr("local") }
+func (s *stdioConn) RemoteAddr() net.Addr             { return dummyAddr("colab-runtime") }
+func (s *stdioConn) SetDeadline(time.Time) error      { return nil }
+func (s *stdioConn) SetReadDeadline(time.Time) error  { return nil }
+func (s *stdioConn) SetWriteDeadline(time.Time) error { return nil }
 func (s *stdioConn) Close() error {
 	_ = s.w.Close()
 	_ = s.r.Close()

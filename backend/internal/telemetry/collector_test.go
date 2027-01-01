@@ -25,8 +25,20 @@ Inter-|   Receive                                                |  Transmit
   eth0: 1500000    2000    0    0    0     0          0         0  2500000    1500    0    0    0     0       0          0
 ===LATENCY===
 200 0.042
+===INFO===
+HOSTNAME=vm-host
+PYTHON=Python 3.11.8
+CUDA=12.4
+GPU_COUNT=1
+TPU_NAME=
 `
 	snap, det := ParseVMProbe(raw)
+	if snap.Hostname != "vm-host" || snap.PythonVersion != "3.11.8" || snap.CUDAVersion != "12.4" || snap.GPUCount != 1 {
+		t.Fatalf("unexpected info fields: %+v", snap)
+	}
+	if !MatchesAccelerator("A100", snap) || MatchesAccelerator("T4", snap) {
+		t.Fatalf("unexpected accelerator match result for A100")
+	}
 	if snap.NetRxBytes != 1500000 || snap.NetTxBytes != 2500000 {
 		t.Fatalf("expected non-loopback net counters, got rx=%d tx=%d", snap.NetRxBytes, snap.NetTxBytes)
 	}

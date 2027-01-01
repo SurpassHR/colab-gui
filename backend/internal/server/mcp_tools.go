@@ -1,0 +1,985 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/xmsthc/colab-gui/backend/internal/colab"
+	"github.com/xmsthc/colab-gui/backend/internal/files"
+	"github.com/xmsthc/colab-gui/backend/internal/ports"
+	"golang.org/x/crypto/ssh"
+)
+
+func readOnlyAnnotations() map[string]any {
+	return map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true}
+}
+
+func writeAnnotations() map[string]any {
+	return map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}
+}
+
+func destructiveAnnotations() map[string]any {
+	return map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false}
+}
+
+func (s *Server) buildMCPTools() []mcpTool {
+	acctSessionSchema := func(extra map[string]any, required ...string) map[string]any {
+		props := map[string]any{
+			"accountId":   propString("Colab account id (from colab_list_accounts)"),
+			"sessionName": propString("Local Colab session name (from colab_list_sessions)"),
+		}
+		for k, v := range extra {
+			props[k] = v
+		}
+		req := append([]string{"accountId", "sessionName"}, required...)
+		return schemaObject(props, req...)
+	}
+
+	return []mcpTool{
+		{
+			Name:        "colab_list_accounts",
+			Description: "List configured Google accounts.",
+			InputSchema: schemaObject(map[string]any{}),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				accounts, err := s.store.ListAccounts()
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"accounts": accounts}, nil
+			},
+		},
+		{
+			Name:        "colab_get_usage",
+			Description: "Get Compute Units balance/rate for an account.",
+			InputSchema: schemaObject(map[string]any{
+				"accountId": propString("Colab account id"),
+				"refresh":   propBool("Bypass 60s cache"),
+			}, "accountId"),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				refresh, err := argBool(args, "refresh", false)
+				if err != nil {
+					return nil, err
+				}
+				return s.runner.GetUsage(ctx, id, refresh)
+			},
+		},
+		{
+			Name:        "colab_start_auth",
+			Description: "Start Google OAuth for a new account and return an authorization URL.",
+			InputSchema: schemaObject(map[string]any{}),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				draftID, authURL, err := s.oauth.StartAuth()
+				if err != nil {
+					return nil, err
+				}
+				return map[string]string{"draftId": draftID, "authUrl": authURL}, nil
+			},
+		},
+		{
+			Name:        "colab_complete_auth",
+			Description: "Complete Google OAuth with the authorization code.",
+			InputSchema: schemaObject(map[string]any{
+				"draftId":                 propString("Draft id from colab_start_auth"),
+				"code":                    propString("Authorization code from Google"),
+				"browser":                 propString("Optional browser name"),
+				"browserProfileDirectory": propString("Optional browser profile directory"),
+			}, "draftId", "code"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				draftID, err := argString(args, "draftId", true)
+				if err != nil {
+					return nil, err
+				}
+				code, err := argString(args, "code", true)
+				if err != nil {
+					return nil, err
+				}
+				browser, _ := argString(args, "browser", false)
+				profile, _ := argString(args, "browserProfileDirectory", false)
+				return s.oauth.CompleteAuth(ctx, draftID, code, colab.AuthBinding{
+					Browser:                 browser,
+					BrowserProfileDirectory: profile,
+				})
+			},
+		},
+		{
+			Name:        "colab_delete_account",
+			Description: "Delete a configured account and its local state. Requires confirm=true.",
+			InputSchema: schemaObject(map[string]any{
+				"accountId": propString("Colab account id"),
+				"confirm":   propBool("Must be true"),
+			}, "accountId"),
+			Annotations: destructiveAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := requireConfirm(args); err != nil {
+					return nil, err
+				}
+				if err := s.store.DeleteAccount(id); err != nil {
+					return nil, err
+				}
+				s.runner.InvalidateUsage(id)
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_list_sessions",
+			Description: "List Colab sessions for an account, including remote-only assignments.",
+			InputSchema: schemaObject(map[string]any{
+				"accountId": propString("Colab account id"),
+			}, "accountId"),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				sessions, err := s.runner.ListSessions(ctx, id)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"sessions": sessions}, nil
+			},
+		},
+		{
+			Name:        "colab_create_session",
+			Description: "Request a new Colab session and wait until its kernel is ready. Accelerators: CPU, T4, L4, G4, A100, H100, V5E1, V6E1.",
+			InputSchema: schemaObject(map[string]any{
+				"accountId":   propString("Colab account id"),
+				"name":        propString("Session name (letters, digits, dot, underscore, dash; 1-64 chars)"),
+				"accelerator": propString("Accelerator id, default T4"),
+				"highMem":     propBool("Request High-RAM shape (ignored for L4/TPU)"),
+			}, "accountId"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, _ := argString(args, "name", false)
+				if name == "" {
+					name = fmt.Sprintf("agent-%d", time.Now().Unix())
+				}
+				accelerator, _ := argString(args, "accelerator", false)
+				if accelerator == "" {
+					accelerator = "T4"
+				}
+				highMem, err := argBool(args, "highMem", false)
+				if err != nil {
+					return nil, err
+				}
+				return s.runner.CreateSession(ctx, id, colab.CreateSessionReq{
+					Name:        name,
+					Accelerator: accelerator,
+					HighMem:     highMem,
+				})
+			},
+		},
+		{
+			Name:        "colab_stop_session",
+			Description: "Stop a Colab session and release its resources. Requires confirm=true.",
+			InputSchema: acctSessionSchema(map[string]any{"confirm": propBool("Must be true")}),
+			Annotations: destructiveAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := requireConfirm(args); err != nil {
+					return nil, err
+				}
+				s.ports.CleanupSession(acc, name)
+				_ = s.sshBus.CloseSession(acc, name)
+				if err := s.runner.StopSession(ctx, acc, name); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_restart_kernel",
+			Description: "Restart the Jupyter kernel of a Colab session.",
+			InputSchema: acctSessionSchema(nil),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.runner.RestartKernel(ctx, acc, name); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_get_session_url",
+			Description: "Get the Colab web URL for a session.",
+			InputSchema: acctSessionSchema(nil),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				u, err := s.runner.SessionWebURL(ctx, acc, name)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]string{"url": u}, nil
+			},
+		},
+		{
+			Name:        "colab_adopt_session",
+			Description: "Adopt a remote Colab assignment (for example created in Colab web UI) into the local session store so it can be controlled.",
+			InputSchema: schemaObject(map[string]any{
+				"accountId": propString("Colab account id"),
+				"endpoint":  propString("Remote session endpoint/id from colab_list_sessions (sessions marked remoteOnly)"),
+				"name":      propString("Local session name (defaults to endpoint)"),
+			}, "accountId", "endpoint"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				endpoint, err := argString(args, "endpoint", true)
+				if err != nil {
+					return nil, err
+				}
+				name, _ := argString(args, "name", false)
+				if strings.TrimSpace(name) == "" {
+					name = endpoint
+				}
+				return s.runner.AdoptSession(ctx, acc, endpoint, name)
+			},
+		},
+		{
+			Name:        "colab_exec_command",
+			Description: "Run a non-interactive shell command on the Colab VM over SSH and return exit code, output, truncation and timeout flags.",
+			InputSchema: acctSessionSchema(map[string]any{
+				"command":        propString("Shell command to execute"),
+				"cwd":            propString("Optional working directory"),
+				"timeoutSec":     propInt("Timeout in seconds (default 30, max 600)"),
+				"maxOutputBytes": propInt("Maximum output bytes (default 262144, max 1048576)"),
+			}, "command"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				command, err := argString(args, "command", true)
+				if err != nil {
+					return nil, err
+				}
+				cwd, _ := argString(args, "cwd", false)
+				timeoutSec, err := argInt(args, "timeoutSec", 30)
+				if err != nil {
+					return nil, err
+				}
+				if timeoutSec <= 0 {
+					timeoutSec = 30
+				}
+				if timeoutSec > 600 {
+					timeoutSec = 600
+				}
+				maxOut, err := argInt(args, "maxOutputBytes", 262144)
+				if err != nil {
+					return nil, err
+				}
+				if maxOut <= 0 {
+					maxOut = 262144
+				}
+				if maxOut > 1048576 {
+					maxOut = 1048576
+				}
+				return s.execRemoteCommand(ctx, acc, name, command, cwd, time.Duration(timeoutSec)*time.Second, maxOut)
+			},
+		},
+		{
+			Name:        "colab_terminal_create",
+			Description: "Create a persistent PTY terminal on the Colab VM.",
+			InputSchema: acctSessionSchema(map[string]any{
+				"cols": propInt("Terminal columns (default 120)"),
+				"rows": propInt("Terminal rows (default 32)"),
+			}),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				cols, _ := argInt(args, "cols", 120)
+				rows, _ := argInt(args, "rows", 32)
+				return s.terminals.Create(ctx, acc, name, cols, rows)
+			},
+		},
+		{
+			Name:        "colab_terminal_send",
+			Description: "Send input to a persistent terminal.",
+			InputSchema: schemaObject(map[string]any{
+				"terminalId":  propString("Terminal id"),
+				"data":        propString("Text to write"),
+				"appendEnter": propBool("Append newline"),
+			}, "terminalId", "data"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := argString(args, "terminalId", true)
+				if err != nil {
+					return nil, err
+				}
+				data, err := argString(args, "data", false)
+				if err != nil {
+					return nil, err
+				}
+				appendEnter, err := argBool(args, "appendEnter", false)
+				if err != nil {
+					return nil, err
+				}
+				if appendEnter {
+					data += "\n"
+				}
+				if err := s.terminals.Write(id, []byte(data)); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_terminal_read",
+			Description: "Read terminal output starting from an absolute byte offset.",
+			InputSchema: schemaObject(map[string]any{
+				"terminalId": propString("Terminal id"),
+				"offset":     propInt("Absolute byte offset from previous read (default 0)"),
+				"maxBytes":   propInt("Maximum bytes to return (default 65536, max 262144)"),
+			}, "terminalId"),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := argString(args, "terminalId", true)
+				if err != nil {
+					return nil, err
+				}
+				offset, _ := argInt(args, "offset", 0)
+				if offset < 0 {
+					offset = 0
+				}
+				maxBytes, _ := argInt(args, "maxBytes", 65536)
+				if maxBytes <= 0 {
+					maxBytes = 65536
+				}
+				if maxBytes > 262144 {
+					maxBytes = 262144
+				}
+				data, next, status, err := s.terminals.Read(id, uint64(offset))
+				if err != nil {
+					return nil, err
+				}
+				truncated := false
+				if len(data) > maxBytes {
+					data = data[:maxBytes]
+					next = uint64(offset) + uint64(len(data))
+					truncated = true
+				}
+				return map[string]any{
+					"output":     string(data),
+					"nextOffset": next,
+					"status":     status,
+					"truncated":  truncated,
+				}, nil
+			},
+		},
+		{
+			Name:        "colab_terminal_close",
+			Description: "Close a persistent terminal.",
+			InputSchema: schemaObject(map[string]any{
+				"terminalId": propString("Terminal id"),
+			}, "terminalId"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := argString(args, "terminalId", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.terminals.Terminate(id); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_list_ports",
+			Description: "List forwarded ports and detected listening ports for a session.",
+			InputSchema: acctSessionSchema(nil),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				return s.ports.List(acc, name), nil
+			},
+		},
+		{
+			Name:        "colab_forward_port",
+			Description: "Forward a remote Colab port to the local machine. Returns the local URL.",
+			InputSchema: acctSessionSchema(map[string]any{
+				"remotePort":  propInt("Remote port on Colab VM"),
+				"localPort":   propInt("Desired local port (0/omitted picks an available port)"),
+				"bindAddress": propString("127.0.0.1 (default) or 0.0.0.0"),
+				"label":       propString("Optional label"),
+			}, "remotePort"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				remotePort, err := argInt(args, "remotePort", 0)
+				if err != nil {
+					return nil, err
+				}
+				if remotePort < 1 || remotePort > 65535 {
+					return nil, fmt.Errorf("remotePort must be between 1 and 65535")
+				}
+				localPort, _ := argInt(args, "localPort", 0)
+				bind, _ := argString(args, "bindAddress", false)
+				label, _ := argString(args, "label", false)
+				rule, err := s.ports.Forward(ctx, acc, name, ports.ForwardReq{
+					RemotePort:  remotePort,
+					LocalPort:   localPort,
+					BindAddress: bind,
+					Label:       label,
+				})
+				if err != nil {
+					return nil, err
+				}
+				host := rule.BindAddress
+				if host == "0.0.0.0" {
+					host = "127.0.0.1"
+				}
+				return map[string]any{
+					"rule":     rule,
+					"localUrl": fmt.Sprintf("http://%s:%d", host, rule.LocalPort),
+				}, nil
+			},
+		},
+		{
+			Name:        "colab_toggle_port_bind",
+			Description: "Toggle a forwarded port between 127.0.0.1 and 0.0.0.0.",
+			InputSchema: schemaObject(map[string]any{
+				"forwardId": propString("Forward rule id"),
+			}, "forwardId"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := argString(args, "forwardId", true)
+				if err != nil {
+					return nil, err
+				}
+				return s.ports.ToggleBind(ctx, id)
+			},
+		},
+		{
+			Name:        "colab_unforward_port",
+			Description: "Stop a port forward.",
+			InputSchema: schemaObject(map[string]any{
+				"forwardId": propString("Forward rule id"),
+			}, "forwardId"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				id, err := argString(args, "forwardId", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.ports.Unforward(id); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_list_files",
+			Description: "List files in a directory on the Colab VM (only /content paths are allowed).",
+			InputSchema: acctSessionSchema(map[string]any{
+				"path": propString("Remote directory path (default /content)"),
+			}),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				p, _ := argString(args, "path", false)
+				entries, err := s.files.ListDir(ctx, acc, name, p)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"entries": entries}, nil
+			},
+		},
+		{
+			Name:        "colab_read_file",
+			Description: "Read a file on the Colab VM. Text is returned as utf8; binary is base64.",
+			InputSchema: acctSessionSchema(map[string]any{
+				"path":     propString("Remote file path"),
+				"maxBytes": propInt("Maximum bytes to read (default 1048576, max 10485760)"),
+			}, "path"),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				p, err := argString(args, "path", true)
+				if err != nil {
+					return nil, err
+				}
+				maxBytes, _ := argInt(args, "maxBytes", 1<<20)
+				if maxBytes <= 0 {
+					maxBytes = 1 << 20
+				}
+				if maxBytes > 10<<20 {
+					maxBytes = 10 << 20
+				}
+				var buf bytes.Buffer
+				limit := &limitedWriter{w: &buf, remaining: maxBytes + 1}
+				if _, err := s.files.DownloadStream(ctx, acc, name, p, limit); err != nil {
+					return nil, err
+				}
+				raw := buf.Bytes()
+				truncated := false
+				if len(raw) > maxBytes {
+					raw = raw[:maxBytes]
+					truncated = true
+				}
+				result := map[string]any{"path": p, "size": len(raw), "truncated": truncated}
+				if utf8.Valid(raw) && !bytes.ContainsRune(raw, 0) {
+					result["encoding"] = "utf8"
+					result["content"] = string(raw)
+				} else {
+					result["encoding"] = "base64"
+					result["content"] = base64.StdEncoding.EncodeToString(raw)
+				}
+				return result, nil
+			},
+		},
+		{
+			Name:        "colab_write_file",
+			Description: "Write or overwrite a file on the Colab VM (only /content paths are allowed).",
+			InputSchema: acctSessionSchema(map[string]any{
+				"path":     propString("Remote file path"),
+				"content":  propString("File content"),
+				"encoding": propString("utf8 (default) or base64"),
+			}, "path", "content"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				p, err := argString(args, "path", true)
+				if err != nil {
+					return nil, err
+				}
+				content, err := argString(args, "content", false)
+				if err != nil {
+					return nil, err
+				}
+				encoding, _ := argString(args, "encoding", false)
+				var data []byte
+				if strings.EqualFold(encoding, "base64") {
+					data, err = base64.StdEncoding.DecodeString(content)
+					if err != nil {
+						return nil, fmt.Errorf("invalid base64 content: %w", err)
+					}
+				} else {
+					data = []byte(content)
+				}
+				clean, err := files.SanitizeRemotePath(p)
+				if err != nil {
+					return nil, err
+				}
+				idx := strings.LastIndex(clean, "/")
+				dir := clean[:idx]
+				base := clean[idx+1:]
+				if base == "" {
+					return nil, fmt.Errorf("path must point to a file")
+				}
+				if dir != "" && dir != "/content" {
+					if _, err := s.execRemoteCommand(ctx, acc, name, "mkdir -p "+shellQuotePath(dir), "", 15*time.Second, 4096); err != nil {
+						return nil, err
+					}
+				}
+				if err := s.files.UploadStream(ctx, acc, name, dir, base, bytes.NewReader(data)); err != nil {
+					return nil, err
+				}
+				return map[string]any{"ok": true, "path": clean, "bytes": len(data)}, nil
+			},
+		},
+		{
+			Name:        "colab_download_file",
+			Description: "Download a file from the Colab VM as base64 (for binaries or full content).",
+			InputSchema: acctSessionSchema(map[string]any{
+				"path":     propString("Remote file path"),
+				"maxBytes": propInt("Maximum bytes to download (default 10485760, max 10485760)"),
+			}, "path"),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				p, err := argString(args, "path", true)
+				if err != nil {
+					return nil, err
+				}
+				maxBytes, _ := argInt(args, "maxBytes", 10<<20)
+				if maxBytes <= 0 || maxBytes > 10<<20 {
+					maxBytes = 10 << 20
+				}
+				var buf bytes.Buffer
+				limit := &limitedWriter{w: &buf, remaining: maxBytes + 1}
+				if _, err := s.files.DownloadStream(ctx, acc, name, p, limit); err != nil {
+					return nil, err
+				}
+				raw := buf.Bytes()
+				truncated := false
+				if len(raw) > maxBytes {
+					raw = raw[:maxBytes]
+					truncated = true
+				}
+				return map[string]any{
+					"path":      p,
+					"size":      len(raw),
+					"truncated": truncated,
+					"encoding":  "base64",
+					"content":   base64.StdEncoding.EncodeToString(raw),
+				}, nil
+			},
+		},
+		{
+			Name:        "colab_delete_file",
+			Description: "Delete a file or directory on the Colab VM. Requires confirm=true.",
+			InputSchema: acctSessionSchema(map[string]any{
+				"path":    propString("Remote path"),
+				"confirm": propBool("Must be true"),
+			}, "path"),
+			Annotations: destructiveAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				p, err := argString(args, "path", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := requireConfirm(args); err != nil {
+					return nil, err
+				}
+				if err := s.files.Delete(ctx, acc, name, p); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_get_telemetry",
+			Description: "Get a telemetry snapshot for a running session (VM CPU/RAM/GPU/TPU/disk/network/latency and detected ports).",
+			InputSchema: acctSessionSchema(nil),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				return s.telemetry.Snapshot(ctx, acc, name), nil
+			},
+		},
+		{
+			Name:        "colab_start_drive_mount",
+			Description: "Start mounting Google Drive on a session. Returns a mountJobId; watch for authorization with confirm/cancel tools.",
+			InputSchema: acctSessionSchema(map[string]any{
+				"mountPath": propString("Mount path (default /content/drive)"),
+			}),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				mountPath, _ := argString(args, "mountPath", false)
+				jobID, err := s.mounts.StartMount(ctx, acc, name, mountPath)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]string{"mountJobId": jobID}, nil
+			},
+		},
+		{
+			Name:        "colab_confirm_drive_mount",
+			Description: "Confirm Google Drive authorization and continue mounting.",
+			InputSchema: schemaObject(map[string]any{
+				"mountJobId": propString("Mount job id"),
+			}, "mountJobId"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				jobID, err := argString(args, "mountJobId", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.mounts.Confirm(jobID); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_cancel_drive_mount",
+			Description: "Cancel a pending Google Drive mount job.",
+			InputSchema: schemaObject(map[string]any{
+				"mountJobId": propString("Mount job id"),
+			}, "mountJobId"),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				jobID, err := argString(args, "mountJobId", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.mounts.Cancel(jobID); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_get_settings",
+			Description: "Read app settings.",
+			InputSchema: schemaObject(map[string]any{}),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				return s.store.LoadSettings()
+			},
+		},
+		{
+			Name:        "colab_update_settings",
+			Description: "Update allowlisted settings fields: proxyUrl, colabBinaryPath, defaultMountPath, autoForwardPorts, authBrowserMode, authMode, sessionStartupTimeoutSec.",
+			InputSchema: schemaObject(map[string]any{
+				"proxyUrl":                 propString("Proxy URL"),
+				"colabBinaryPath":          propString("Path to colab binary"),
+				"defaultMountPath":         propString("Default Drive mount path"),
+				"autoForwardPorts":         propBool("Auto-forward newly detected ports"),
+				"authBrowserMode":          propString("chrome or electron"),
+				"authMode":                 propString("adc or oauth2"),
+				"sessionStartupTimeoutSec": propInt("Session readiness timeout in seconds"),
+			}),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				cfg, err := s.store.LoadSettings()
+				if err != nil {
+					return nil, err
+				}
+				if v, ok := args["proxyUrl"].(string); ok {
+					cfg.ProxyURL = strings.TrimSpace(v)
+				}
+				if v, ok := args["colabBinaryPath"].(string); ok {
+					cfg.ColabBinaryPath = strings.TrimSpace(v)
+				}
+				if v, ok := args["defaultMountPath"].(string); ok {
+					cfg.DefaultMountPath = strings.TrimSpace(v)
+				}
+				if v, ok := args["autoForwardPorts"].(bool); ok {
+					cfg.AutoForwardPorts = v
+				}
+				if v, ok := args["authBrowserMode"].(string); ok {
+					cfg.AuthBrowserMode = v
+				}
+				if v, ok := args["authMode"].(string); ok {
+					cfg.AuthMode = v
+				}
+				if _, ok := args["sessionStartupTimeoutSec"]; ok {
+					n, err := argInt(args, "sessionStartupTimeoutSec", cfg.SessionStartupTimeoutSec)
+					if err != nil {
+						return nil, err
+					}
+					cfg.SessionStartupTimeoutSec = n
+				}
+				if err := s.store.SaveSettings(cfg); err != nil {
+					return nil, err
+				}
+				return s.store.LoadSettings()
+			},
+		},
+	}
+}
+
+type limitedWriter struct {
+	w         io.Writer
+	remaining int
+}
+
+func (l *limitedWriter) Write(p []byte) (int, error) {
+	orig := len(p)
+	if l.remaining <= 0 {
+		return orig, nil
+	}
+	if len(p) > l.remaining {
+		p = p[:l.remaining]
+	}
+	n, err := l.w.Write(p)
+	l.remaining -= n
+	if err != nil {
+		return n, err
+	}
+	return orig, nil
+}
+
+type execResult struct {
+	Output    string
+	ExitCode  int
+	TimedOut  bool
+	Truncated bool
+}
+
+func (s *Server) execRemoteCommand(ctx context.Context, accountID, sessionName, command, cwd string, timeout time.Duration, maxOutputBytes int) (any, error) {
+	client, err := s.sshBus.GetClient(ctx, accountID, sessionName)
+	if err != nil {
+		return nil, err
+	}
+	sess, err := client.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	defer sess.Close()
+
+	full := "bash -lc " + shellQuotePath(command)
+	if strings.TrimSpace(cwd) != "" {
+		full = "cd " + shellQuotePath(cwd) + " && " + full
+	}
+	type rawResult struct {
+		out []byte
+		err error
+	}
+	done := make(chan rawResult, 1)
+	go func() {
+		out, err := sess.CombinedOutput(full)
+		done <- rawResult{out: out, err: err}
+	}()
+
+	res := execResult{}
+	var raw rawResult
+	select {
+	case raw = <-done:
+	case <-time.After(timeout):
+		res.TimedOut = true
+		_ = sess.Close()
+		raw = <-done
+	case <-ctx.Done():
+		_ = sess.Close()
+		raw = <-done
+		res.Output = "context canceled"
+		res.ExitCode = -1
+		return mcpExecPayload(res, maxOutputBytes), nil
+	}
+
+	cleaned := colab.SanitizeOutput(string(raw.out))
+	if len(cleaned) > maxOutputBytes {
+		cleaned = cleaned[:maxOutputBytes]
+		res.Truncated = true
+	}
+	res.Output = cleaned
+	if raw.err != nil {
+		var exitErr *ssh.ExitError
+		if ok := asExitError(raw.err, &exitErr); ok {
+			res.ExitCode = exitErr.ExitStatus()
+		} else if res.TimedOut {
+			res.ExitCode = -1
+		} else {
+			res.ExitCode = 1
+		}
+	}
+	return mcpExecPayload(res, maxOutputBytes), nil
+}
+
+func mcpExecPayload(res execResult, _ int) any {
+	return map[string]any{
+		"output":    res.Output,
+		"exitCode":  res.ExitCode,
+		"timedOut":  res.TimedOut,
+		"truncated": res.Truncated,
+	}
+}
+
+func asExitError(err error, target **ssh.ExitError) bool {
+	for err != nil {
+		if e, ok := err.(*ssh.ExitError); ok {
+			*target = e
+			return true
+		}
+		unwrapper, ok := err.(interface{ Unwrap() error })
+		if !ok {
+			return false
+		}
+		err = unwrapper.Unwrap()
+	}
+	return false
+}
+
+func shellQuotePath(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}

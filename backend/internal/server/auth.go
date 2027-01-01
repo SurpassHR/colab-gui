@@ -15,7 +15,7 @@ func WithTokenAuth(token string, next http.Handler) http.Handler {
 			} else {
 				w.Header().Set("Access-Control-Allow-Origin", "*")
 			}
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Colab-GUI-Token")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Colab-GUI-Token, Authorization")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		}
 		if r.Method == http.MethodOptions {
@@ -27,6 +27,11 @@ func WithTokenAuth(token string, next http.Handler) http.Handler {
 			return
 		}
 		provided := r.Header.Get("X-Colab-GUI-Token")
+		if provided == "" {
+			if auth := r.Header.Get("Authorization"); strings.HasPrefix(strings.ToLower(auth), "bearer ") {
+				provided = strings.TrimSpace(auth[len("bearer "):])
+			}
+		}
 		if provided == "" {
 			provided = r.URL.Query().Get("token")
 		}

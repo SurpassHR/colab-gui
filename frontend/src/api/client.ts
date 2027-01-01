@@ -150,6 +150,13 @@ export class ApiClient {
     });
   }
 
+  adoptSession(accountId: string, endpoint: string, name?: string) {
+    return this.request<{ endpoint: string; name: string; accelerator: string }>(
+      `/api/accounts/${encodeURIComponent(accountId)}/sessions/adopt`,
+      { method: 'POST', body: JSON.stringify({ endpoint, name }) },
+    );
+  }
+
   stopSession(accountId: string, sessionName: string) {
     return this.request<{ ok: boolean }>(
       `/api/accounts/${encodeURIComponent(accountId)}/sessions/${encodeURIComponent(sessionName)}`,

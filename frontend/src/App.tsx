@@ -107,6 +107,7 @@ const tabComponents = { panelTab: PanelTab };
 function Workbench() {
   const {
     isLiveMode,
+    accounts,
     activeAccount,
     activeSession,
     terminals,
@@ -357,11 +358,17 @@ function Workbench() {
     };
   }, []);
 
+  const hasRunningSessions = accounts.some((account) => account.sessions.length > 0);
   useEffect(() => {
     return getPlatformBridge().onQuitRequested(() => {
+      if (!hasRunningSessions) {
+        setQuitConfirmOpen(false);
+        void getPlatformBridge().confirmQuit();
+        return;
+      }
       setQuitConfirmOpen(true);
     });
-  }, []);
+  }, [hasRunningSessions]);
 
   useEffect(() => {
     return getPlatformBridge().onUpdateStatus((status) => {

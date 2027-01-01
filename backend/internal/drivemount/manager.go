@@ -43,13 +43,22 @@ type job struct {
 	closed      bool
 }
 
+type VerifyFunc func(ctx context.Context, accountID, sessionName, mountPath string) error
+
 type Manager struct {
 	runner  *colab.Runner
 	store   *config.Store
 	publish Publisher
 	timeout time.Duration
+	verify  VerifyFunc
 	mu      sync.Mutex
 	jobs    map[string]*job
+}
+
+func (m *Manager) SetVerifier(fn VerifyFunc) {
+	m.mu.Lock()
+	m.verify = fn
+	m.mu.Unlock()
 }
 
 func NewManager(runner *colab.Runner, store *config.Store, publish Publisher) *Manager {
@@ -225,6 +234,27 @@ func (m *Manager) watch(j *job, email, browser, browserProfileDir string) {
 			},
 		})
 		return
+	}
+
+	m.mu.Lock()
+	verify := m.verify
+	m.mu.Unlock()
+	if verify != nil {
+		vctx, vcancel := context.WithTimeout(context.Background(), 15*time.Second)
+		verifyErr := verify(vctx, j.accountID, j.sessionName, j.mountPath)
+		vcancel()
+		if verifyErr != nil {
+			m.publish(Event{
+				Type: "drive_mount_failed",
+				Data: map[string]string{
+					"mountJobId":  j.id,
+					"accountId":   j.accountID,
+					"sessionName": j.sessionName,
+					"error":       "drive mount verification failed: " + verifyErr.Error(),
+				},
+			})
+			return
+		}
 	}
 
 	m.runner.MarkDriveMounted(j.accountID, j.sessionName, j.mountPath)

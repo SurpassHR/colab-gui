@@ -222,6 +222,31 @@ func (m *Manager) Attach(terminalID string) ([]byte, <-chan []byte, func([]byte)
 	return replay, ch, writeFn, resizeFn, detach, nil
 }
 
+func (m *Manager) Write(terminalID string, data []byte) error {
+	m.mu.Lock()
+	ts, ok := m.sessions[terminalID]
+	m.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("terminal %q not found", terminalID)
+	}
+	_, err := ts.stdin.Write(data)
+	return err
+}
+
+func (m *Manager) Read(terminalID string, offset uint64) ([]byte, uint64, string, error) {
+	m.mu.Lock()
+	ts, ok := m.sessions[terminalID]
+	m.mu.Unlock()
+	if !ok {
+		return nil, 0, "", fmt.Errorf("terminal %q not found", terminalID)
+	}
+	data, next := ts.ring.ReadFrom(offset)
+	ts.mu.Lock()
+	status := ts.status
+	ts.mu.Unlock()
+	return data, next, status, nil
+}
+
 func (m *Manager) Terminate(terminalID string) error {
 	m.mu.Lock()
 	ts, ok := m.sessions[terminalID]

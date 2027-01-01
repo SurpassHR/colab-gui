@@ -11,6 +11,27 @@
   - 持久可重连的交互式 SSH 终端（256 KB 环形输出缓冲）
   - 类 VS Code 的端口自动发现与动态 TCP 端口转发（默认 `127.0.0.1`，可切换 `0.0.0.0`）
   - 远端 VM 资源监控（CPU / 内存 / GPU / 显存 / 硬盘）与 Colab VM 内部网络速率/延迟探测
+  - MCP 控制接口：agent 可通过 Streamable HTTP 或 stdio 桥接管理会话、终端、文件、端口与监控
+
+## MCP（Agent 控制）
+
+后端启动后会在配置目录写入 `desktop.json`（含 MCP URL 与访问 token，权限 `0600`）。
+
+- **Streamable HTTP（推荐）**：客户端直接连接 `desktop.json` 中的 `url`（`http://127.0.0.1:<port>/mcp`），请求头带 `Authorization: Bearer <token>`。
+- **stdio 桥接（仅支持 stdio 的客户端）**：先启动 colab-gui（桌面端或 `colab-gui-server`），再配置：
+
+```json
+{
+  "mcpServers": {
+    "colab-gui": {
+      "command": "/path/to/colab-gui-server",
+      "args": ["--mcp-stdio"]
+    }
+  }
+}
+```
+
+工具命名统一为 `colab_*`，覆盖账号、会话（含远端会话接管）、命令执行、持久终端、端口转发、文件读写、遥测、Drive 挂载与设置。破坏性操作（删除账号/文件、停止会话）需要显式传入 `confirm: true`。
 - **侧边树状文件管理**：懒加载浏览 `/content` 与 `/content/drive`，支持拖拽上传与右键 / `⋯` 菜单下载、复制路径、删除。
 - **可拖拽模块化布局**：基于 Dockview 的 5 类独立面板（账号与会话、远端文件、SSH 终端、端口转发、资源与网络），固定为 `IDE 双栏` 布局，并为各面板设置最小宽高约束以保证内容完整显示。
 

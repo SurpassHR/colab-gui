@@ -18,17 +18,21 @@ const (
 )
 
 type Settings struct {
-	ProxyURL         string `json:"proxyUrl"`
-	ColabBinaryPath  string `json:"colabBinaryPath"`
-	DefaultMountPath string `json:"defaultMountPath"`
-	AutoForwardPorts bool   `json:"autoForwardPorts"`
-	AuthBrowserMode  string `json:"authBrowserMode"`
+	ProxyURL                 string `json:"proxyUrl"`
+	ColabBinaryPath          string `json:"colabBinaryPath"`
+	DefaultMountPath         string `json:"defaultMountPath"`
+	AutoForwardPorts         bool   `json:"autoForwardPorts"`
+	AuthBrowserMode          string `json:"authBrowserMode"`
+	AuthMode                 string `json:"authMode,omitempty"`
+	SessionStartupTimeoutSec int    `json:"sessionStartupTimeoutSec,omitempty"`
 }
 
 func DefaultSettings() Settings {
 	return Settings{
-		DefaultMountPath: "/content/drive",
-		AuthBrowserMode:  "chrome",
+		DefaultMountPath:         "/content/drive",
+		AuthBrowserMode:          "chrome",
+		AuthMode:                 "adc",
+		SessionStartupTimeoutSec: 300,
 	}
 }
 
@@ -95,6 +99,8 @@ func (s *Store) ADCPath(id string) string {
 func (s *Store) SessionsPath(id string) string {
 	return filepath.Join(s.AccountDir(id), "sessions.json")
 }
+
+func (s *Store) DiscoveryPath() string { return filepath.Join(s.root, "desktop.json") }
 
 func (s *Store) BrowserProfileDir(id string) string {
 	return filepath.Join(s.AccountDir(id), "browser-profile")
@@ -170,6 +176,12 @@ func (s *Store) LoadSettings() (Settings, error) {
 	if cfg.AuthBrowserMode != "electron" && cfg.AuthBrowserMode != "chrome" {
 		cfg.AuthBrowserMode = "chrome"
 	}
+	if cfg.AuthMode != "oauth2" {
+		cfg.AuthMode = "adc"
+	}
+	if cfg.SessionStartupTimeoutSec <= 0 {
+		cfg.SessionStartupTimeoutSec = 300
+	}
 	return cfg, nil
 }
 
@@ -181,6 +193,12 @@ func (s *Store) SaveSettings(cfg Settings) error {
 	}
 	if cfg.AuthBrowserMode != "electron" && cfg.AuthBrowserMode != "chrome" {
 		cfg.AuthBrowserMode = "chrome"
+	}
+	if cfg.AuthMode != "oauth2" {
+		cfg.AuthMode = "adc"
+	}
+	if cfg.SessionStartupTimeoutSec <= 0 {
+		cfg.SessionStartupTimeoutSec = 300
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

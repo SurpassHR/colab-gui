@@ -1,5 +1,18 @@
-import { ArrowDown, ArrowUp, Cpu, HardDrive, ShieldCheck, Wifi, Zap } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  Cpu,
+  HardDrive,
+  Server,
+  ShieldCheck,
+  Terminal,
+  Wifi,
+  Zap,
+} from 'lucide-react';
 import { useDemo } from '../demo/mockStore';
+import { McpConfigModal } from '../modals/McpConfigModal';
 
 function formatRate(kbps: number): string {
   if (kbps >= 1024) return `${(kbps / 1024).toFixed(1)} MB/s`;
@@ -25,6 +38,7 @@ function MeterBar({ label, valueText, percent, color }: { label: string; valueTe
 
 export function TelemetryPanel() {
   const { telemetry, activeAccount, activeSession, settings } = useDemo();
+  const [mcpConfigOpen, setMcpConfigOpen] = useState(false);
 
   const memPct = telemetry.memTotalGB > 0 ? (telemetry.memUsedGB / telemetry.memTotalGB) * 100 : 0;
   const diskPct = telemetry.diskTotalGB > 0 ? (telemetry.diskUsedGB / telemetry.diskTotalGB) * 100 : 0;
@@ -35,6 +49,7 @@ export function TelemetryPanel() {
   const estHours = cuRate > 0 ? (cuBalance / cuRate).toFixed(1) : null;
 
   return (
+    <>
     <div className="workbench-scroll @container h-full min-h-0 overflow-y-auto bg-panel p-3">
       <div className="flex flex-col gap-3">
         {/* VM Hardware */}
@@ -152,7 +167,112 @@ export function TelemetryPanel() {
             </span>
           </div>
         </section>
+
+        {/* MCP Service */}
+        {(() => {
+          const mcp = telemetry.mcp;
+          const running = Boolean(mcp?.enabled);
+          const initialized = Boolean(mcp?.initialized);
+          const clients = mcp?.clients ?? [];
+          return (
+            <section
+              role="button"
+              tabIndex={0}
+              onClick={() => setMcpConfigOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setMcpConfigOpen(true);
+                }
+              }}
+              title="点击查看不同 Agent 的 MCP 配置向导"
+              className="flex cursor-pointer flex-col gap-2 rounded-lg bg-raised/70 p-3 transition-colors hover:bg-hover/60 focus-visible:outline-2 focus-visible:outline-amber-accent"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-text-primary">
+                  <Server className="h-3.5 w-3.5 text-amber-accent" />
+                  MCP 服务
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${
+                      running ? 'bg-teal-soft text-teal-accent' : 'bg-canvas text-text-muted'
+                    }`}
+                  >
+                    {running ? '运行中' : '未启用'}
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 text-text-muted" />
+                </span>
+              </div>
+
+              <div
+                className="truncate rounded-md bg-canvas px-2.5 py-1.5 font-mono text-[10.5px] text-text-secondary"
+                title={mcp?.endpoint ?? '/mcp'}
+              >
+                {mcp?.endpoint ?? '/mcp'}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="rounded-md bg-canvas px-2.5 py-1.5">
+                  <div className="text-text-muted">工具数量</div>
+                  <div className="mt-0.5 font-mono font-medium tabular-nums text-text-primary">
+                    {mcp?.toolCount ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-md bg-canvas px-2.5 py-1.5">
+                  <div className="text-text-muted">请求计数</div>
+                  <div className="mt-0.5 font-mono font-medium tabular-nums text-text-primary">
+                    {mcp?.requestCount ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-md bg-canvas px-2.5 py-1.5">
+                  <div className="text-text-muted">已初始化客户端</div>
+                  <div className="mt-0.5 font-mono font-medium tabular-nums text-text-primary">
+                    {clients.length}
+                    {initialized && clients.length === 0 ? ' (匿名)' : ''}
+                  </div>
+                </div>
+                <div className="rounded-md bg-canvas px-2.5 py-1.5">
+                  <div className="text-text-muted">最近请求</div>
+                  <div className="mt-0.5 truncate font-mono font-medium text-text-primary">
+                    {mcp?.lastMethod ?? '—'}
+                  </div>
+                </div>
+              </div>
+
+              {clients.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {clients.map((c) => (
+                    <span
+                      key={`${c.name}@${c.version}`}
+                      className="inline-flex items-center gap-1 rounded bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-text-secondary"
+                    >
+                      <Terminal className="h-2.5 w-2.5 text-teal-accent" />
+                      {c.name}
+                      {c.version ? ` ${c.version}` : ''}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-text-muted">尚无 MCP 客户端连接</div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-1 text-[10.5px] text-text-muted">
+                <span className="truncate" title={mcp?.discoveryFile}>
+                  {mcp?.discoveryReady ? '发现文件已写入' : '发现文件未写入'}
+                </span>
+                <span className="shrink-0 text-amber-accent">配置向导 ›</span>
+              </div>
+            </section>
+          );
+        })()}
       </div>
     </div>
+    <McpConfigModal
+      open={mcpConfigOpen}
+      onClose={() => setMcpConfigOpen(false)}
+      mcp={telemetry.mcp}
+    />
+    </>
   );
 }

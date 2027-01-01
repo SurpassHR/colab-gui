@@ -88,6 +88,85 @@ printf "Current balance: 50.00 compute units\nUsage rate: 1.00/hr\nActive assign
 	}
 }
 
+func TestRunnerHardeningClassificationAndVersion(t *testing.T) {
+	if err := ValidateSessionName("good-name_1.0"); err != nil {
+		t.Fatalf("expected valid name, got %v", err)
+	}
+	if err := ValidateSessionName("-bad name"); err == nil {
+		t.Fatalf("expected invalid session name error")
+	}
+	redacted := SanitizeOutput("\x1b[31merror\x1b[0m Bearer abc.def hf_abcdefghijklmnopqrstuvwxyz 1//refresh")
+	if strings.Contains(redacted, "abc.def") || strings.Contains(redacted, "hf_") || strings.Contains(redacted, "1//refresh") {
+		t.Fatalf("secrets not redacted: %q", redacted)
+	}
+	if strings.Contains(redacted, "\x1b") {
+		t.Fatalf("ANSI not stripped: %q", redacted)
+	}
+	if !LooksUnauthenticated("google.auth.exceptions.RefreshError: invalid_grant") || !LooksUnauthenticated("HTTP 401") {
+		t.Fatalf("expected unauthenticated detection")
+	}
+	if !LooksSSHBusy("An already-active ssh session exists") {
+		t.Fatalf("expected ssh busy detection")
+	}
+	if !LooksAllocationRefused("Allocation refused (precondition failed)") {
+		t.Fatalf("expected allocation refused detection")
+	}
+	if !LooksSessionExists("session already exists") {
+		t.Fatalf("expected session exists detection")
+	}
+	if !LooksSessionMissing("No active session") {
+		t.Fatalf("expected session missing detection")
+	}
+
+	store, _ := config.NewStore(t.TempDir())
+	fakeBin := filepath.Join(t.TempDir(), "colab")
+	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\necho 'Version: 0.8.1'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.SaveSettings(config.Settings{ColabBinaryPath: fakeBin})
+	v, err := NewRunner(store).Version(context.Background())
+	if err != nil || v != "0.8.1" {
+		t.Fatalf("unexpected version %q err=%v", v, err)
+	}
+}
+
+func TestCreateSessionWaitsReadyAndSuppressesHighMemForL4(t *testing.T) {
+	store, _ := config.NewStore(t.TempDir())
+	argsFile := filepath.Join(t.TempDir(), "args")
+	fakeBin := filepath.Join(t.TempDir(), "colab")
+	script := `#!/bin/sh
+echo "$*" >> ` + argsFile + `
+case "$*" in
+  *" new "*) echo "[colab] created" ;;
+  *" exec "*) cat >/dev/null 2>&1 || true; echo COLAB_GUI_READY ;;
+  *" sessions"*) echo "[train] m-s-1 | Hardware: L4 | Shape: Standard | Variant: GPU" ;;
+esac
+`
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.SaveSettings(config.Settings{ColabBinaryPath: fakeBin, SessionStartupTimeoutSec: 5})
+	sess, err := NewRunner(store).CreateSession(context.Background(), "acc-1", CreateSessionReq{Name: "train", Accelerator: "L4", HighMem: true})
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	if sess.Name != "train" || sess.Accelerator != "L4" {
+		t.Fatalf("unexpected session: %+v", sess)
+	}
+	data, _ := os.ReadFile(argsFile)
+	if strings.Contains(string(data), "--high-mem") {
+		t.Fatalf("L4 must not receive --high-mem: %s", data)
+	}
+	if !strings.Contains(string(data), "exec -s train") {
+		t.Fatalf("expected readiness probe via exec: %s", data)
+	}
+
+	// Invalid session name must fail before spawning the CLI.
+	if _, err := NewRunner(store).CreateSession(context.Background(), "acc-1", CreateSessionReq{Name: "../bad", Accelerator: "T4"}); err == nil {
+		t.Fatalf("expected invalid name error")
+	}
+}
+
 func TestParseSessionsOutputIncludesOrphanedRemoteSessions(t *testing.T) {
 	raw := `[train] m-s-abc123 | Hardware: A100 | Shape: High-RAM | Variant: GPU
 [?] m-s-orphan99 | Hardware: T4 | Shape: Standard | Variant: GPU

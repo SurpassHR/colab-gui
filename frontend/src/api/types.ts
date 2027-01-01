@@ -74,15 +74,42 @@ export interface FileEntry {
   children?: FileEntry[];
 }
 
+export interface McpClientStatus {
+  name: string;
+  version: string;
+  lastSeen: string;
+}
+
+export interface McpStatus {
+  enabled: boolean;
+  endpoint: string;
+  transport: string;
+  discoveryFile: string;
+  discoveryReady: boolean;
+  binaryPath?: string;
+  toolCount: number;
+  requestCount: number;
+  initialized: boolean;
+  clients: McpClientStatus[];
+  lastMethod?: string;
+  lastRequestAt?: string;
+}
+
 export interface TelemetrySnapshot {
   cpuPercent: number;
   memUsedGB: number;
   memTotalGB: number;
   gpuAvailable: boolean;
   gpuName: string;
+  gpuCount?: number;
+  cudaVersion?: string;
   gpuUtilPercent: number;
   gpuMemUsedMB: number;
   gpuMemTotalMB: number;
+  tpuAvailable?: boolean;
+  tpuName?: string;
+  hostname?: string;
+  pythonVersion?: string;
   diskUsedGB: number;
   diskTotalGB: number;
   colabTxKBps: number;
@@ -90,6 +117,9 @@ export interface TelemetrySnapshot {
   colabOnline: boolean;
   colabLatencyMs: number;
   proxyActive: boolean;
+  requestedAccelerator?: string;
+  acceleratorMatch?: boolean;
+  mcp?: McpStatus;
 }
 
 export interface BrowserProfile {

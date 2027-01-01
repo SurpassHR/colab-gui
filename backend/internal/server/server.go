@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -25,8 +26,9 @@ import (
 )
 
 type Options struct {
-	Store *config.Store
-	Token string
+	Store  *config.Store
+	Token  string
+	MCPURL string
 }
 
 type Server struct {
@@ -42,6 +44,9 @@ type Server struct {
 	files     *files.Service
 	telemetry *telemetry.Collector
 	handler   http.Handler
+	mcpURL    string
+	mcpMu     sync.Mutex
+	mcpStats  mcpStatsState
 }
 
 func New(opts Options) *Server {
@@ -64,6 +69,17 @@ func New(opts Options) *Server {
 		}})
 	})
 	filesSvc := files.NewService(opts.Store, runner, bus)
+	mounts.SetVerifier(func(ctx context.Context, accountID, sessionName, mountPath string) error {
+		target := strings.TrimRight(mountPath, "/")
+		if target == "" {
+			target = "/content/drive"
+		}
+		if strings.HasSuffix(target, "/drive") {
+			target += "/MyDrive"
+		}
+		_, err := filesSvc.ListDir(ctx, accountID, sessionName, target)
+		return err
+	})
 	telCol := telemetry.NewCollector(opts.Store, runner, bus, portsMgr)
 
 	s := &Server{
@@ -78,6 +94,7 @@ func New(opts Options) *Server {
 		ports:     portsMgr,
 		files:     filesSvc,
 		telemetry: telCol,
+		mcpURL:    opts.MCPURL,
 	}
 	s.handler = WithTokenAuth(opts.Token, s.routes())
 	return s
@@ -148,6 +165,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/restart", s.handleRestartSession)
 	mux.HandleFunc("GET /api/accounts/{id}/sessions/{name}/url", s.handleSessionURL)
 
+	// Session adoption (remote assignment requested outside the app)
+	mux.HandleFunc("POST /api/accounts/{id}/sessions/adopt", s.handleAdoptSession)
+
 	// Drive Mount
 	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/drivemount", s.handleStartMount)
 	mux.HandleFunc("POST /api/mounts/{jobId}/confirm", s.handleConfirmMount)
@@ -173,6 +193,13 @@ func (s *Server) routes() http.Handler {
 
 	// Telemetry WS
 	mux.HandleFunc("GET /api/ws/telemetry", s.handleTelemetryWS)
+
+	// MCP (Streamable HTTP)
+	mux.HandleFunc("POST /mcp", s.handleMCP)
+	mux.HandleFunc("GET /mcp", s.handleMCP) // method guard inside handler
+	mux.HandleFunc("GET /api/mcp/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.mcpStatus())
+	})
 
 	// Browser Cookie Import
 	mux.HandleFunc("GET /api/browser-import/profiles", s.handleListBrowserProfiles)
@@ -305,6 +332,26 @@ func (s *Server) handleRestartSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAdoptSession(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Endpoint string `json:"endpoint"`
+		Name     string `json:"name"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = strings.TrimSpace(req.Endpoint)
+	}
+	res, err := s.runner.AdoptSession(r.Context(), r.PathValue("id"), req.Endpoint, req.Name)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleSessionURL(w http.ResponseWriter, r *http.Request) {
@@ -655,7 +702,11 @@ func (s *Server) handleTelemetryWS(w http.ResponseWriter, r *http.Request) {
 
 	send := func() error {
 		snap := s.telemetry.Snapshot(readCtx, accountID, sessionName)
-		b, err := json.Marshal(snap)
+		frame := struct {
+			telemetry.Snapshot
+			MCP mcpStatusPayload `json:"mcp"`
+		}{Snapshot: snap, MCP: s.mcpStatus()}
+		b, err := json.Marshal(frame)
 		if err != nil {
 			return err
 		}

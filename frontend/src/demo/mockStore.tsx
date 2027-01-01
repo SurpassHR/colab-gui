@@ -356,6 +356,7 @@ interface DemoContextValue {
   refreshUsage: (accountId?: string) => void;
   createSession: (accountId: string, name: string, accelerator: Accelerator, highMem: boolean) => void;
   stopSession: (accountId: string, sessionName: string) => void;
+  adoptSession: (accountId: string, endpoint: string, name?: string) => void;
   restartKernel: (accountId: string, sessionName: string) => void;
   startDriveMount: (accountId: string, sessionName: string, mountPath?: string) => void;
   confirmDriveMount: () => void;
@@ -442,6 +443,18 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           colabOnline: false,
           colabLatencyMs: 0,
           proxyActive: false,
+          mcp: {
+            enabled: true,
+            endpoint: '/mcp',
+            transport: 'streamable-http',
+            discoveryFile: '~/.config/colab-gui/desktop.json',
+            discoveryReady: false,
+            binaryPath: '/Users/you/Projects/colab-gui/backend/bin/colab-gui-server',
+            toolCount: 31,
+            requestCount: 0,
+            initialized: false,
+            clients: [],
+          },
         }
       : {
           cpuPercent: 38,
@@ -459,6 +472,20 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           colabOnline: true,
           colabLatencyMs: 39,
           proxyActive: true,
+          mcp: {
+            enabled: true,
+            endpoint: 'http://127.0.0.1:18765/mcp',
+            transport: 'streamable-http',
+            discoveryFile: '~/.config/colab-gui/desktop.json',
+            discoveryReady: true,
+            binaryPath: '/Users/you/Projects/colab-gui/backend/bin/colab-gui-server',
+            toolCount: 31,
+            requestCount: 12,
+            initialized: true,
+            clients: [{ name: 'demo-agent', version: '1.0.0', lastSeen: new Date().toISOString() }],
+            lastMethod: 'tools/call',
+            lastRequestAt: new Date().toISOString(),
+          },
         },
   );
 
@@ -736,6 +763,20 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         colabOnline: true,
         colabLatencyMs: Math.round(Math.max(18, 41 + jitter(18))),
         proxyActive: Boolean(settings.proxyUrl.trim()),
+        mcp: {
+          enabled: true,
+          endpoint: 'http://127.0.0.1:18765/mcp',
+          transport: 'streamable-http',
+          discoveryFile: '~/.config/colab-gui/desktop.json',
+          discoveryReady: true,
+          binaryPath: '/Users/you/Projects/colab-gui/backend/bin/colab-gui-server',
+          toolCount: 31,
+          requestCount: 12,
+          initialized: true,
+          clients: [{ name: 'demo-agent', version: '1.0.0', lastSeen: new Date().toISOString() }],
+          lastMethod: 'tools/call',
+          lastRequestAt: new Date().toISOString(),
+        },
       };
     };
 
@@ -927,6 +968,39 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       setTerminals((prev) => prev.filter((t) => !(t.accountId === accountId && t.sessionName === sessionName)));
       setForwards((prev) => prev.filter((f) => !(f.accountId === accountId && f.sessionName === sessionName)));
       pushToast({ title: `已停止会话 ${sessionName}`, detail: 'SSH 复用通道与本地端口转发已释放', tone: 'info' });
+    },
+    [apiClient, pushToast, reloadLiveStateWith],
+  );
+
+  const adoptSession = useCallback(
+    (accountId: string, endpoint: string, name?: string) => {
+      const targetName = (name || endpoint).trim();
+      if (apiClient) {
+        pushToast({ title: `正在接管会话 ${targetName}…`, tone: 'info' });
+        void apiClient
+          .adoptSession(accountId, endpoint, targetName)
+          .then(async () => {
+            await reloadLiveStateWith(apiClient);
+            setActiveAccountId(accountId);
+            setActiveSessionName(targetName);
+            pushToast({ title: `已接管会话 ${targetName}`, tone: 'success' });
+          })
+          .catch((err) => pushToast({ title: `接管会话失败：${targetName}`, detail: String(err), tone: 'error' }));
+        return;
+      }
+      setAccounts((prev) =>
+        prev.map((a) =>
+          a.id !== accountId
+            ? a
+            : {
+                ...a,
+                sessions: a.sessions.map((s) =>
+                  s.endpoint === endpoint || s.name === endpoint ? { ...s, remoteOnly: false } : s,
+                ),
+              },
+        ),
+      );
+      pushToast({ title: `已接管会话 ${targetName}`, tone: 'success' });
     },
     [apiClient, pushToast, reloadLiveStateWith],
   );
@@ -1459,6 +1533,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     refreshUsage,
     createSession,
     stopSession,
+    adoptSession,
     restartKernel,
     startDriveMount,
     confirmDriveMount,

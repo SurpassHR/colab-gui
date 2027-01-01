@@ -38,6 +38,7 @@ export function AccountsPanel({
     refreshUsage,
     removeAccount,
     stopSession,
+    adoptSession,
     restartKernel,
     startDriveMount,
     pushToast,
@@ -200,16 +201,29 @@ export function AccountsPanel({
                           className="mt-2 flex flex-wrap items-center gap-1 pt-1.5"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <button
-                            type="button"
-                            disabled={session.remoteOnly}
-                            title={session.remoteOnly ? '该会话由外部创建，无本地连接令牌，可先停止释放配额' : '打开终端'}
-                            onClick={() => onOpenTerminal(acct.id, session.name)}
-                            className="inline-flex h-6 items-center gap-1 rounded bg-canvas px-1.5 text-[11px] text-text-primary transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45"
-                          >
-                            <Terminal className="h-3 w-3 text-teal-accent" />
-                            终端
-                          </button>
+                          {session.remoteOnly ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adoptSession(acct.id, session.endpoint ?? session.name, session.name)
+                              }
+                              title="接管该远端会话，将其写入本地会话存储后可打开终端/文件/转发"
+                              className="inline-flex h-6 items-center gap-1 rounded bg-amber-soft px-1.5 text-[11px] font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              接管
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              title="打开终端"
+                              onClick={() => onOpenTerminal(acct.id, session.name)}
+                              className="inline-flex h-6 items-center gap-1 rounded bg-canvas px-1.5 text-[11px] text-text-primary transition-colors hover:bg-hover"
+                            >
+                              <Terminal className="h-3 w-3 text-teal-accent" />
+                              终端
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={session.remoteOnly}

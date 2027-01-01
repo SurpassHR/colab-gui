@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,100 @@ import (
 )
 
 const usageCacheTTL = 60 * time.Second
+
+var (
+	ErrUnauthenticated   = errors.New("colab: unauthenticated")
+	ErrSessionExists     = errors.New("colab: session already exists")
+	ErrAllocationRefused = errors.New("colab: allocation refused")
+	ErrSSHBusy           = errors.New("colab: ssh session active")
+	ErrSessionMissing    = errors.New("colab: session missing")
+)
+
+var (
+	reANSI    = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+	secretREs = []*regexp.Regexp{
+		regexp.MustCompile(`\bya29\.[A-Za-z0-9._-]+`),
+		regexp.MustCompile(`\b1//[A-Za-z0-9._-]+`),
+		regexp.MustCompile(`\bhf_[A-Za-z0-9]{16,}`),
+		regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]+`),
+		regexp.MustCompile(`(?i)(code_challenge|state|authorization_code|refresh_token|access_token)=[^&\s"']+`),
+	}
+	reSessionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+)
+
+func SanitizeOutput(s string) string {
+	out := reANSI.ReplaceAllString(s, "")
+	for _, re := range secretREs {
+		pattern := re.String()
+		if strings.Contains(pattern, "Bearer") {
+			out = re.ReplaceAllString(out, `$1[redacted]`)
+		} else if strings.Contains(pattern, "=") && strings.Contains(pattern, "|") {
+			out = re.ReplaceAllString(out, `$1=[redacted]`)
+		} else {
+			out = re.ReplaceAllString(out, "[redacted]")
+		}
+	}
+	return out
+}
+
+func ValidateSessionName(name string) error {
+	if !reSessionName.MatchString(strings.TrimSpace(name)) {
+		return fmt.Errorf("invalid session name %q: use letters, digits, dot, underscore or dash (1-64 chars)", name)
+	}
+	return nil
+}
+
+func OutputIndicates(err error, needles ...string) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(SanitizeOutput(err.Error()))
+	for _, n := range needles {
+		if strings.Contains(lower, strings.ToLower(n)) {
+			return true
+		}
+	}
+	return false
+}
+
+func LooksUnauthenticated(text string) bool {
+	lower := strings.ToLower(SanitizeOutput(text))
+	for _, p := range []string{
+		"to authorize colab-cli", "enter the authorization code", "unauthorized",
+		"invalid_grant", "credentials were not found", "application default credentials",
+		"reauthentication is needed", "no credentials", "unauthenticated", "http 401",
+	} {
+		if strings.Contains(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func LooksSSHBusy(text string) bool {
+	lower := strings.ToLower(SanitizeOutput(text))
+	return strings.Contains(lower, "already-active ssh session") || strings.Contains(lower, "ssh session limit reached")
+}
+
+func LooksSessionMissing(text string) bool {
+	lower := strings.ToLower(SanitizeOutput(text))
+	for _, p := range []string{"no active session", "session not found", "no such session", "not found", "unknown session", "does not exist", "is not running", "no session named"} {
+		if strings.Contains(lower, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func LooksSessionExists(text string) bool {
+	lower := strings.ToLower(SanitizeOutput(text))
+	return strings.Contains(lower, "already exists") || strings.Contains(lower, "session already") || strings.Contains(lower, "already running")
+}
+
+func LooksAllocationRefused(text string) bool {
+	lower := strings.ToLower(SanitizeOutput(text))
+	return strings.Contains(lower, "allocation refused") || strings.Contains(lower, "too many active sessions") || strings.Contains(lower, "precondition failed")
+}
 
 type SessionStateFile struct {
 	Name         string `json:"name"`
@@ -126,8 +221,12 @@ func (r *Runner) CommandArgs(accountID string, subcmd ...string) (string, []stri
 		return "", nil, nil, err
 	}
 	settings, _ := r.store.LoadSettings()
+	authMode := settings.AuthMode
+	if authMode != "oauth2" {
+		authMode = "adc"
+	}
 	args := make([]string, 0, len(subcmd)+4)
-	args = append(args, "--auth=adc", "--config", r.store.SessionsPath(accountID))
+	args = append(args, "--auth="+authMode, "--config", r.store.SessionsPath(accountID))
 	args = append(args, subcmd...)
 	env := config.BuildSubprocessEnv(os.Environ(), r.store.ADCPath(accountID), settings.ProxyURL)
 	return bin, args, env, nil
@@ -144,13 +243,96 @@ func (r *Runner) Run(ctx context.Context, accountID string, subcmd ...string) (s
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
+		combined := SanitizeOutput(stdout.String() + "\n" + stderr.String())
+		msg := strings.TrimSpace(combined)
 		if msg == "" {
-			msg = strings.TrimSpace(stdout.String())
+			msg = strings.TrimSpace(SanitizeOutput(stdout.String()))
 		}
-		return stdout.String(), fmt.Errorf("colab %s failed: %w (%s)", strings.Join(subcmd, " "), err, msg)
+		wrapped := fmt.Errorf("colab %s failed: %w (%s)", strings.Join(subcmd, " "), err, msg)
+		if LooksUnauthenticated(combined) {
+			return stdout.String(), fmt.Errorf("%w: %v", ErrUnauthenticated, wrapped)
+		}
+		return stdout.String(), wrapped
 	}
 	return stdout.String(), nil
+}
+
+func (r *Runner) RunWithInput(ctx context.Context, accountID string, input string, subcmd ...string) (string, error) {
+	bin, args, env, err := r.CommandArgs(accountID, subcmd...)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Env = env
+	cmd.Stdin = strings.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		combined := SanitizeOutput(stdout.String() + "\n" + stderr.String())
+		msg := strings.TrimSpace(combined)
+		wrapped := fmt.Errorf("colab %s failed: %w (%s)", strings.Join(subcmd, " "), err, msg)
+		if LooksUnauthenticated(combined) {
+			return stdout.String(), fmt.Errorf("%w: %v", ErrUnauthenticated, wrapped)
+		}
+		return stdout.String(), wrapped
+	}
+	return stdout.String(), nil
+}
+
+func (r *Runner) Version(ctx context.Context) (string, error) {
+	out, err := r.Run(ctx, "", "version")
+	if err != nil {
+		return "", err
+	}
+	cleaned := strings.TrimSpace(SanitizeOutput(out))
+	m := regexp.MustCompile(`(\d+\.\d+(?:\.\d+)*)`).FindStringSubmatch(cleaned)
+	if len(m) >= 2 {
+		return m[1], nil
+	}
+	return cleaned, nil
+}
+
+func (r *Runner) ExecPython(ctx context.Context, accountID, sessionName, code string, timeoutSec int) (string, error) {
+	if timeoutSec <= 0 {
+		timeoutSec = 30
+	}
+	return r.RunWithInput(ctx, accountID, code, "exec", "-s", sessionName, "--timeout", strconv.Itoa(timeoutSec))
+}
+
+func (r *Runner) WaitSessionReady(ctx context.Context, accountID, sessionName string, timeout time.Duration, interval time.Duration) error {
+	if timeout <= 0 {
+		timeout = time.Duration(300) * time.Second
+	}
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		attemptCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		out, err := r.ExecPython(attemptCtx, accountID, sessionName, "print('COLAB_GUI_READY')\n", 15)
+		cancel()
+		if err == nil && strings.Contains(out, "COLAB_GUI_READY") {
+			return nil
+		}
+		if err != nil {
+			lastErr = err
+			if errors.Is(err, ErrUnauthenticated) {
+				return err
+			}
+		} else {
+			lastErr = fmt.Errorf("kernel probe returned no readiness marker")
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("session %q not ready after %s: %w", sessionName, timeout, lastErr)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(interval):
+		}
+	}
 }
 
 func (r *Runner) MarkDriveMounted(accountID, sessionName, mountPath string) {
@@ -230,6 +412,11 @@ func (r *Runner) ListSessions(ctx context.Context, accountID string) ([]SessionI
 
 func (r *Runner) CreateSession(ctx context.Context, accountID string, req CreateSessionReq) (SessionInfo, error) {
 	name := strings.TrimSpace(req.Name)
+	if name != "" {
+		if err := ValidateSessionName(name); err != nil {
+			return SessionInfo{}, err
+		}
+	}
 	args := []string{"new"}
 	if name != "" {
 		args = append(args, "-s", name)
@@ -242,13 +429,46 @@ func (r *Runner) CreateSession(ctx context.Context, accountID string, req Create
 	default:
 		args = append(args, "--gpu", accel)
 	}
-	if req.HighMem {
+	noHighMem := accel == "L4" || accel == "V5E1" || accel == "V6E1"
+	if req.HighMem && !noHighMem {
 		args = append(args, "--high-mem")
 	}
 	if _, err := r.Run(ctx, accountID, args...); err != nil {
-		return SessionInfo{}, err
+		text := err.Error()
+		switch {
+		case errors.Is(err, ErrUnauthenticated):
+			return SessionInfo{}, err
+		case LooksSessionExists(text):
+			// Reuse the existing session.
+		case LooksAllocationRefused(text):
+			sessions, listErr := r.ListSessions(ctx, accountID)
+			found := false
+			if listErr == nil {
+				for _, s := range sessions {
+					if s.Name == name && name != "" {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				return SessionInfo{}, fmt.Errorf("%w: %v", ErrAllocationRefused, err)
+			}
+		default:
+			return SessionInfo{}, err
+		}
 	}
 	r.InvalidateUsage(accountID)
+	settings, _ := r.store.LoadSettings()
+	timeout := time.Duration(settings.SessionStartupTimeoutSec) * time.Second
+	if timeout <= 0 {
+		timeout = 300 * time.Second
+	}
+	if name != "" {
+		if err := r.WaitSessionReady(ctx, accountID, name, timeout, 2*time.Second); err != nil {
+			return SessionInfo{}, err
+		}
+	}
 	sessions, err := r.ListSessions(ctx, accountID)
 	if err != nil {
 		return SessionInfo{}, err
@@ -261,7 +481,7 @@ func (r *Runner) CreateSession(ctx context.Context, accountID string, req Create
 	if len(sessions) > 0 {
 		return sessions[len(sessions)-1], nil
 	}
-	return SessionInfo{Name: name, AccountID: accountID, Accelerator: accel, HighMem: req.HighMem, Status: "running", MountPath: "/content/drive"}, nil
+	return SessionInfo{Name: name, AccountID: accountID, Accelerator: accel, HighMem: req.HighMem && !noHighMem, Status: "running", MountPath: "/content/drive"}, nil
 }
 
 func (r *Runner) StopSession(ctx context.Context, accountID, sessionName string) error {
