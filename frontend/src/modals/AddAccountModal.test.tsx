@@ -88,8 +88,9 @@ describe('AddAccountModal', () => {
       </DemoProvider>,
     );
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Chrome 配置' }));
     await waitFor(() => {
-      expect(screen.getByText(/Kevin/)).toBeTruthy();
+      expect(screen.getByRole('option', { name: /Kevin/ })).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole('button', { name: '打开 Chrome 获取授权码' }));

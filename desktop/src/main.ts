@@ -212,6 +212,26 @@ function registerIPC() {
     },
   );
 
+  ipcMain.handle('colab:list-local-fonts', async (evt) => {
+    try {
+      const families = await evt.sender.executeJavaScript(
+        `(async () => {
+          if (typeof window.queryLocalFonts !== 'function') return [];
+          try {
+            const fonts = await window.queryLocalFonts();
+            return [...new Set(fonts.map((f) => f.family))];
+          } catch {
+            return [];
+          }
+        })()`,
+        true,
+      );
+      return Array.isArray(families) ? families.filter((f) => typeof f === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+
   ipcMain.handle('colab:open-external-url', async (_evt, rawUrl: string) => {
     const parsed = new URL(rawUrl);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
@@ -308,6 +328,12 @@ app.whenReady().then(async () => {
     app.setAppUserModelId('com.xmsthc.colabgui');
   }
   await session.defaultSession.setProxy({ mode: 'direct' });
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+    callback((permission as string) === 'local-fonts');
+  });
+  session.defaultSession.setPermissionCheckHandler(
+    (_wc, permission) => (permission as string) === 'local-fonts',
+  );
   if (process.platform === 'darwin' && app.dock && !app.isPackaged) {
     const appIconPath = getAppIconPath();
     if (appIconPath) {

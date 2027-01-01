@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('colabDesktop', {
     ipcRenderer.on('colab:update-status', listener);
     return () => ipcRenderer.removeListener('colab:update-status', listener);
   },
+  listLocalFonts: () => ipcRenderer.invoke('colab:list-local-fonts'),
   getAppVersion: () => ipcRenderer.invoke('colab:get-app-version'),
   checkForUpdates: () => ipcRenderer.invoke('colab:update-check'),
   downloadUpdate: () => ipcRenderer.invoke('colab:update-download'),

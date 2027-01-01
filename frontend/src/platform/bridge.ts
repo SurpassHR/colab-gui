@@ -37,6 +37,7 @@ export interface PlatformBridge {
   confirmQuit: () => Promise<void>;
   cancelQuit: () => Promise<void>;
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+  listLocalFonts: () => Promise<string[]>;
   getAppVersion: () => Promise<string>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
   downloadUpdate: () => Promise<boolean>;
@@ -73,6 +74,7 @@ declare global {
       confirmQuit: () => Promise<boolean>;
       cancelQuit: () => Promise<boolean>;
       onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+      listLocalFonts?: () => Promise<string[]>;
       getAppVersion: () => Promise<string>;
       checkForUpdates: () => Promise<UpdateCheckResult>;
       downloadUpdate: () => Promise<boolean>;
@@ -122,6 +124,18 @@ const browserFallbackBridge: PlatformBridge = {
   onUpdateStatus() {
     return () => {};
   },
+  async listLocalFonts() {
+    const api = (window as unknown as {
+      queryLocalFonts?: () => Promise<Array<{ family: string }>>;
+    }).queryLocalFonts;
+    if (typeof api !== 'function') return [];
+    try {
+      const fonts = await api();
+      return Array.from(new Set(fonts.map((f) => f.family).filter(Boolean)));
+    } catch {
+      return [];
+    }
+  },
   async getAppVersion() {
     return '';
   },
@@ -168,6 +182,8 @@ export function getPlatformBridge(): PlatformBridge {
       },
       onUpdateStatus: (callback) =>
         typeof d.onUpdateStatus === 'function' ? d.onUpdateStatus(callback) : () => {},
+      listLocalFonts: async () =>
+        typeof d.listLocalFonts === 'function' ? d.listLocalFonts() : [],
       getAppVersion: async () =>
         typeof d.getAppVersion === 'function' ? d.getAppVersion() : '',
       checkForUpdates: async () =>

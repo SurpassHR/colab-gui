@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, Copy, ExternalLink, Plus, Radio, Square } from 'lucide-react';
+import { Select } from '../components/Select';
 import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
 
@@ -55,14 +56,17 @@ export function PortsPanel() {
           aria-label="本地端口"
           className="h-7 min-w-[82px] flex-1 max-w-[116px] rounded-md bg-canvas px-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:bg-raised focus:outline-none"
         />
-        <select
+        <Select
           value={bindAddr}
-          onChange={(e) => setBindAddr(e.target.value as '127.0.0.1' | '0.0.0.0')}
-          className="h-7 rounded-md bg-canvas px-1.5 font-mono text-xs text-text-secondary focus:bg-raised focus:outline-none"
-        >
-          <option value="127.0.0.1">127.0.0.1</option>
-          <option value="0.0.0.0">0.0.0.0</option>
-        </select>
+          onChange={(value) => setBindAddr(value as '127.0.0.1' | '0.0.0.0')}
+          options={[
+            { value: '127.0.0.1', label: '127.0.0.1' },
+            { value: '0.0.0.0', label: '0.0.0.0' },
+          ]}
+          compact
+          className="inline-block"
+          ariaLabel="绑定地址"
+        />
         <button
           type="submit"
           className="inline-flex h-7 items-center gap-1 rounded-md bg-amber-soft px-2.5 text-xs font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"

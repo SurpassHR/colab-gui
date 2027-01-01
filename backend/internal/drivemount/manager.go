@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -271,7 +272,7 @@ func (m *Manager) StartMount(ctx context.Context, accountID, sessionName, mountP
 
 	jobCtx, cancel := context.WithTimeout(context.Background(), m.timeout)
 	cmd := exec.CommandContext(jobCtx, bin, args...)
-	cmd.Env = env
+	cmd.Env = suppressBrowserEnv(env)
 	ptmx, err := pty.Start(cmd)
 	if err != nil {
 		cancel()
@@ -296,6 +297,23 @@ func (m *Manager) StartMount(ctx context.Context, accountID, sessionName, mountP
 
 	go m.watch(j, email, browser, browserProfileDir)
 	return jobID, nil
+}
+
+// suppressBrowserEnv stops the colab CLI from opening the consent URL in the
+// system default browser; the app opens it explicitly in the account browser.
+func suppressBrowserEnv(env []string) []string {
+	noop := "true"
+	if runtime.GOOS == "windows" {
+		noop = "whoami.exe"
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "BROWSER=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "BROWSER="+noop)
 }
 
 func (m *Manager) watch(j *job, email, browser, browserProfileDir string) {

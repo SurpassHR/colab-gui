@@ -2,8 +2,40 @@ import { useEffect, useState } from 'react';
 import { Loader2, RefreshCw } from 'lucide-react';
 import type { UpdateCheckResult } from '../api/types';
 import { ModalDialog } from '../components/ModalDialog';
+import { Select } from '../components/Select';
 import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
+
+const TERMINAL_FONTS = [
+  'JetBrains Mono',
+  'SF Mono',
+  'Menlo',
+  'Monaco',
+  'Fira Code',
+  'Hack',
+  'Source Code Pro',
+  'IBM Plex Mono',
+  'Cascadia Code',
+  'Cascadia Mono',
+  'Roboto Mono',
+  'Ubuntu Mono',
+  'DejaVu Sans Mono',
+  'Liberation Mono',
+  'Noto Sans Mono',
+  'Inconsolata',
+  'Anonymous Pro',
+  'Overpass Mono',
+  'Space Mono',
+  'Iosevka',
+  'Courier New',
+  'Consolas',
+  'Andale Mono',
+  'PT Mono',
+  'Sarasa Mono SC',
+  'LXGW WenKai Mono',
+  'PingFang SC',
+  'Noto Sans CJK SC',
+];
 
 interface SettingsModalProps {
   open: boolean;
@@ -19,6 +51,17 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
   const [defaultMountPath, setDefaultMountPath] = useState(settings.defaultMountPath);
   const [autoForwardPorts, setAutoForwardPorts] = useState(settings.autoForwardPorts);
   const [authBrowserMode, setAuthBrowserMode] = useState(settings.authBrowserMode);
+  const [terminalShell, setTerminalShell] = useState(settings.terminalShell);
+  const [terminalAutoInstallZsh, setTerminalAutoInstallZsh] = useState(settings.terminalAutoInstallZsh);
+  const [terminalAutoInstallOhMyZsh, setTerminalAutoInstallOhMyZsh] = useState(
+    settings.terminalAutoInstallOhMyZsh,
+  );
+  const [terminalLocale, setTerminalLocale] = useState(settings.terminalLocale);
+  const [terminalFont, setTerminalFont] = useState(settings.terminalFont);
+  const [terminalFallbackFont, setTerminalFallbackFont] = useState(settings.terminalFallbackFont);
+  const [installedFonts, setInstalledFonts] = useState<string[]>([]);
+  const [terminalFontSize, setTerminalFontSize] = useState(settings.terminalFontSize);
+  const [showWelcomePage, setShowWelcomePage] = useState(settings.showWelcomePage);
   const [appVersion, setAppVersion] = useState('');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [checkFeedback, setCheckFeedback] = useState<string | null>(null);
@@ -37,6 +80,27 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
       cancelled = true;
     };
   }, [open, bridge.isDesktop]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void bridge
+      .listLocalFonts()
+      .then((fonts) => {
+        if (!cancelled) setInstalledFonts(fonts);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const availableFonts = [
+    ...new Set(
+      [...installedFonts, ...TERMINAL_FONTS, terminalFont, terminalFallbackFont].filter(Boolean),
+    ),
+  ].sort((a, b) => a.localeCompare(b));
 
   const handleCheckUpdates = async () => {
     setCheckingUpdate(true);
@@ -64,7 +128,21 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    updateSettings({ proxyUrl, colabBinaryPath, defaultMountPath, autoForwardPorts, authBrowserMode });
+    updateSettings({
+      proxyUrl,
+      colabBinaryPath,
+      defaultMountPath,
+      autoForwardPorts,
+      authBrowserMode,
+      terminalShell,
+      terminalAutoInstallZsh,
+      terminalAutoInstallOhMyZsh,
+      terminalLocale,
+      terminalFont,
+      terminalFallbackFont,
+      terminalFontSize,
+      showWelcomePage,
+    });
     onClose();
   };
 
@@ -72,7 +150,7 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
     <ModalDialog
       open={open}
       title="工作台设置"
-      subtitle="配置代理、Colab CLI 路径、默认挂载点与账号隔离授权浏览器。"
+      subtitle="配置代理、Colab CLI 路径、默认挂载点、授权浏览器与 SSH 终端环境。"
       onClose={onClose}
     >
       <form onSubmit={handleSave} className="space-y-4">
@@ -110,15 +188,118 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
 
         <div className="space-y-1.5">
           <label className="block text-xs font-medium text-text-secondary">Google 授权浏览器策略</label>
-          <select
+          <Select
             value={authBrowserMode}
-            onChange={(e) => setAuthBrowserMode(e.target.value as 'electron' | 'chrome')}
-            className="h-9 w-full rounded-md bg-canvas px-2.5 text-xs text-text-primary focus:bg-raised focus:outline-none"
-          >
-            <option value="electron">Electron 内置隔离分区（默认，清理 Electron UA）</option>
-            <option value="chrome">独立外部 Chrome / Chromium 配置目录（遇风控或 Passkey 时回退）</option>
-          </select>
+            onChange={(value) => setAuthBrowserMode(value as 'electron' | 'chrome')}
+            options={[
+              { value: 'electron', label: 'Electron 内置隔离分区（默认，清理 Electron UA）' },
+              { value: 'chrome', label: '独立外部 Chrome / Chromium 配置目录（遇风控或 Passkey 时回退）' },
+            ]}
+          />
         </div>
+
+        <div className="space-y-3 rounded-md border border-white/5 bg-canvas/50 p-3">
+          <div className="text-xs font-medium text-text-primary">SSH 终端环境</div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-text-secondary">默认 Shell</label>
+              <Select
+                value={terminalShell}
+                onChange={(value) => setTerminalShell(value as 'zsh' | 'bash')}
+                options={[
+                  { value: 'zsh', label: 'zsh' },
+                  { value: 'bash', label: 'bash' },
+                ]}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-text-secondary">Locale（LANG / LC_ALL）</label>
+              <input
+                type="text"
+                value={terminalLocale}
+                onChange={(e) => setTerminalLocale(e.target.value)}
+                placeholder="C.UTF-8"
+                className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-text-secondary">终端字体</label>
+              <Select
+                value={terminalFont}
+                onChange={setTerminalFont}
+                options={availableFonts.map((font) => ({ value: font, label: font }))}
+                filterable
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-text-secondary">
+                Fallback 字体（中文等缺字回退）
+              </label>
+              <Select
+                value={terminalFallbackFont}
+                onChange={setTerminalFallbackFont}
+                options={[
+                  { value: '', label: '无（不指定）' },
+                  ...availableFonts.map((font) => ({ value: font, label: font })),
+                ]}
+                filterable
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-text-secondary">终端字号（8–40 px）</label>
+              <input
+                type="number"
+                min={8}
+                max={40}
+                step={0.5}
+                value={terminalFontSize}
+                onChange={(e) => setTerminalFontSize(Number(e.target.value) || 12.5)}
+                className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
+              />
+            </div>
+          </div>
+          <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
+            <div>
+              <div className="font-medium text-text-primary">缺少 zsh 时静默安装</div>
+              <div className="text-[11px] text-text-muted">在远端 Colab VM 上通过 apt-get 自动安装 zsh</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={terminalAutoInstallZsh}
+              onChange={(e) => setTerminalAutoInstallZsh(e.target.checked)}
+              className="h-4 w-4 accent-amber-accent"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
+            <div>
+              <div className="font-medium text-text-primary">缺少 Oh My Zsh 时静默安装</div>
+              <div className="text-[11px] text-text-muted">无人值守安装到远端 ~/.oh-my-zsh，不覆盖已有 .zshrc</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={terminalAutoInstallOhMyZsh}
+              onChange={(e) => setTerminalAutoInstallOhMyZsh(e.target.checked)}
+              className="h-4 w-4 accent-amber-accent"
+            />
+          </label>
+        </div>
+
+        <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
+          <div>
+            <div className="font-medium text-text-primary">启动时显示欢迎页</div>
+            <div className="text-[11px] text-text-muted">
+              开启：启动不恢复上次终端标签，在欢迎页选择活动会话打开；关闭：恢复上次未关闭的终端标签
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={showWelcomePage}
+            onChange={(e) => setShowWelcomePage(e.target.checked)}
+            className="h-4 w-4 accent-amber-accent"
+          />
+        </label>
 
         <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
           <div>

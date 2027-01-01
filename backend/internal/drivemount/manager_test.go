@@ -83,6 +83,22 @@ echo "Mounted at /content/drive"
 	}
 }
 
+func TestSuppressBrowserEnv(t *testing.T) {
+	env := suppressBrowserEnv([]string{"PATH=/bin", "BROWSER=open", "HOME=/tmp"})
+	var browserVals []string
+	for _, kv := range env {
+		if len(kv) >= 8 && kv[:8] == "BROWSER=" {
+			browserVals = append(browserVals, kv)
+		}
+	}
+	if len(browserVals) != 1 {
+		t.Fatalf("expected exactly one BROWSER entry, got %v", browserVals)
+	}
+	if len(env) != 3 {
+		t.Fatalf("unexpected env: %v", env)
+	}
+}
+
 func TestDriveMountStatusAndAlreadyMounted(t *testing.T) {
 	store, err := config.NewStore(t.TempDir())
 	if err != nil {

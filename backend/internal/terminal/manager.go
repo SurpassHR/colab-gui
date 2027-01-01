@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
+	"github.com/xmsthc/colab-gui/backend/internal/config"
 	"github.com/xmsthc/colab-gui/backend/internal/sshbus"
 	"golang.org/x/crypto/ssh"
 )
@@ -37,16 +39,57 @@ type termSession struct {
 }
 
 type Manager struct {
+	store    *config.Store
 	bus      *sshbus.Bus
 	mu       sync.Mutex
 	sessions map[string]*termSession
 }
 
-func NewManager(bus *sshbus.Bus) *Manager {
+func NewManager(bus *sshbus.Bus, store *config.Store) *Manager {
 	return &Manager{
+		store:    store,
 		bus:      bus,
 		sessions: make(map[string]*termSession),
 	}
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+func buildStartShell(settings config.Settings) string {
+	var b strings.Builder
+	b.WriteString("cd /content 2>/dev/null\n")
+	locale := settings.TerminalLocale
+	if locale == "" {
+		locale = "C.UTF-8"
+	}
+	b.WriteString("export LANG=" + shellQuote(locale) + " LC_ALL=" + shellQuote(locale) + "\n")
+	if settings.TerminalShell == "bash" {
+		b.WriteString("exec bash -l\n")
+		return b.String()
+	}
+	if settings.TerminalAutoInstallZsh {
+		b.WriteString(`if ! command -v zsh >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+  if [ "$(id -u)" = 0 ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq zsh >/dev/null 2>&1
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq zsh >/dev/null 2>&1
+  fi
+fi
+`)
+	}
+	b.WriteString("if command -v zsh >/dev/null 2>&1; then\n")
+	if settings.TerminalAutoInstallOhMyZsh {
+		b.WriteString(`  if [ ! -d "$HOME/.oh-my-zsh" ] && command -v curl >/dev/null 2>&1; then
+    timeout 120 env RUNZSH=no CHSH=no KEEP_ZSHRC=yes sh -c "$(curl -fsSL --max-time 30 https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended >/dev/null 2>&1
+  fi
+`)
+	}
+	b.WriteString("  export SHELL=\"$(command -v zsh)\"\n  exec zsh -l -o NO_PROMPT_SP\nelse\n  exec ${SHELL:-/bin/bash} -l\nfi\n")
+	return b.String()
 }
 
 func (m *Manager) Create(ctx context.Context, accountID, sessionName string, cols, rows int) (Info, error) {
@@ -85,7 +128,8 @@ func (m *Manager) Create(ctx context.Context, accountID, sessionName string, col
 	}
 	stderr, _ := sess.StderrPipe()
 
-	if err := sess.Start("cd /content 2>/dev/null; exec ${SHELL:-/bin/bash} -l"); err != nil {
+	settings, _ := m.store.LoadSettings()
+	if err := sess.Start(buildStartShell(settings)); err != nil {
 		_ = sess.Close()
 		return Info{}, fmt.Errorf("start remote shell: %w", err)
 	}
@@ -94,11 +138,15 @@ func (m *Manager) Create(ctx context.Context, accountID, sessionName string, col
 	_, _ = rand.Read(b)
 	id := "term-" + hex.EncodeToString(b)
 
+	shellName := settings.TerminalShell
+	if shellName == "" {
+		shellName = "zsh"
+	}
 	ts := &termSession{
 		id:          id,
 		accountID:   accountID,
 		sessionName: sessionName,
-		title:       sessionName + " · bash",
+		title:       sessionName + " · " + shellName,
 		sshSess:     sess,
 		stdin:       stdin,
 		ring:        NewRingBuffer(DefaultRingBufferSize),

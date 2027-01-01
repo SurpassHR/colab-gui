@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,22 +19,76 @@ const (
 )
 
 type Settings struct {
-	ProxyURL                 string `json:"proxyUrl"`
-	ColabBinaryPath          string `json:"colabBinaryPath"`
-	DefaultMountPath         string `json:"defaultMountPath"`
-	AutoForwardPorts         bool   `json:"autoForwardPorts"`
-	AuthBrowserMode          string `json:"authBrowserMode"`
-	AuthMode                 string `json:"authMode,omitempty"`
-	SessionStartupTimeoutSec int    `json:"sessionStartupTimeoutSec,omitempty"`
+	ProxyURL                   string  `json:"proxyUrl"`
+	ColabBinaryPath            string  `json:"colabBinaryPath"`
+	DefaultMountPath           string  `json:"defaultMountPath"`
+	AutoForwardPorts           bool    `json:"autoForwardPorts"`
+	AuthBrowserMode            string  `json:"authBrowserMode"`
+	AuthMode                   string  `json:"authMode,omitempty"`
+	SessionStartupTimeoutSec   int     `json:"sessionStartupTimeoutSec,omitempty"`
+	TerminalShell              string  `json:"terminalShell"`
+	TerminalAutoInstallZsh     bool    `json:"terminalAutoInstallZsh"`
+	TerminalAutoInstallOhMyZsh bool    `json:"terminalAutoInstallOhMyZsh"`
+	TerminalLocale             string  `json:"terminalLocale"`
+	TerminalFont               string  `json:"terminalFont"`
+	TerminalFallbackFont       string  `json:"terminalFallbackFont"`
+	TerminalFontSize           float64 `json:"terminalFontSize"`
+	ShowWelcomePage            bool    `json:"showWelcomePage"`
 }
 
 func DefaultSettings() Settings {
 	return Settings{
-		DefaultMountPath:         "/content/drive",
-		AuthBrowserMode:          "chrome",
-		AuthMode:                 "adc",
-		SessionStartupTimeoutSec: 300,
+		DefaultMountPath:           "/content/drive",
+		AuthBrowserMode:            "chrome",
+		AuthMode:                   "adc",
+		SessionStartupTimeoutSec:   300,
+		TerminalShell:              "zsh",
+		TerminalAutoInstallZsh:     true,
+		TerminalAutoInstallOhMyZsh: true,
+		TerminalLocale:             "C.UTF-8",
+		TerminalFont:               "JetBrains Mono",
+		TerminalFallbackFont:       "PingFang SC",
+		TerminalFontSize:           12.5,
+		ShowWelcomePage:            true,
 	}
+}
+
+func normalizeTerminalSettings(cfg *Settings) {
+	if cfg.TerminalShell != "bash" {
+		cfg.TerminalShell = "zsh"
+	}
+	locale := strings.TrimSpace(cfg.TerminalLocale)
+	if !isSafeLocale(locale) {
+		locale = "C.UTF-8"
+	}
+	cfg.TerminalLocale = locale
+	fontName := strings.TrimSpace(cfg.TerminalFont)
+	if fontName == "" || len(fontName) > 100 {
+		fontName = "JetBrains Mono"
+	}
+	cfg.TerminalFont = fontName
+	fallbackFont := strings.TrimSpace(cfg.TerminalFallbackFont)
+	if len(fallbackFont) > 100 {
+		fallbackFont = "PingFang SC"
+	}
+	cfg.TerminalFallbackFont = fallbackFont
+	if cfg.TerminalFontSize < 8 || cfg.TerminalFontSize > 40 {
+		cfg.TerminalFontSize = 12.5
+	}
+}
+
+func isSafeLocale(locale string) bool {
+	if locale == "" || len(locale) > 64 {
+		return false
+	}
+	for _, r := range locale {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
+			r == '.' || r == '_' || r == '-' || r == '@' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 type Account struct {
@@ -182,6 +237,7 @@ func (s *Store) LoadSettings() (Settings, error) {
 	if cfg.SessionStartupTimeoutSec <= 0 {
 		cfg.SessionStartupTimeoutSec = 300
 	}
+	normalizeTerminalSettings(&cfg)
 	return cfg, nil
 }
 
@@ -200,6 +256,7 @@ func (s *Store) SaveSettings(cfg Settings) error {
 	if cfg.SessionStartupTimeoutSec <= 0 {
 		cfg.SessionStartupTimeoutSec = 300
 	}
+	normalizeTerminalSettings(&cfg)
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

@@ -151,6 +151,14 @@ export interface AppSettings {
   defaultMountPath: string;
   autoForwardPorts: boolean;
   authBrowserMode: 'electron' | 'chrome';
+  terminalShell: 'zsh' | 'bash';
+  terminalAutoInstallZsh: boolean;
+  terminalAutoInstallOhMyZsh: boolean;
+  terminalLocale: string;
+  terminalFont: string;
+  terminalFallbackFont: string;
+  terminalFontSize: number;
+  showWelcomePage: boolean;
 }
 
 export interface ToastMessage {

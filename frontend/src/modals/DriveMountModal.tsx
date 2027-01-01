@@ -14,13 +14,7 @@ export function DriveMountModal() {
 
   const reopenAuth = () => {
     if (!mountJob.authUrl) return;
-    void getPlatformBridge().openAuthWindow({
-      accountId: mountJob.accountId,
-      url: mountJob.authUrl,
-      mode: 'chrome',
-      browser: mountJob.browser,
-      profileDirectory: mountJob.browserProfileDirectory,
-    });
+    void getPlatformBridge().openExternalUrl(mountJob.authUrl);
   };
 
   return (
@@ -37,11 +31,7 @@ export function DriveMountModal() {
           <div className="flex items-center gap-2">
             <Shield className="h-4 w-4 text-teal-accent" />
             <div>
-              <div className="font-medium text-text-primary">
-                {mountJob.browserProfileDirectory
-                  ? `原生 ${(mountJob.browser || 'Chrome').toUpperCase()} Profile：${mountJob.browserProfileDirectory}`
-                  : '独立外部 Chrome 配置：browser-profile/'}
-              </div>
+              <div className="font-medium text-text-primary">使用系统默认浏览器完成 Google 授权</div>
               <div className="text-[11px] text-text-secondary">
                 挂载路径：<code className="font-mono text-text-primary">{mountJob.mountPath}</code>
               </div>
@@ -54,7 +44,7 @@ export function DriveMountModal() {
               className="inline-flex h-7 items-center gap-1 rounded-md bg-canvas px-2.5 text-[11px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
             >
               <ExternalLink className="h-3 w-3" />
-              重新打开 Chrome 授权页
+              重新打开授权页
             </button>
           )}
         </div>

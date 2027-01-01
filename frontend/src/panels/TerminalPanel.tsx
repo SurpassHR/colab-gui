@@ -5,6 +5,13 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { RefreshCw, Terminal, Trash2 } from 'lucide-react';
 import { useDemo } from '../demo/mockStore';
 
+function terminalFontStack(font?: string, fallback?: string): string {
+  const clean = (name?: string) => (name || '').replace(/["\\]/g, '').trim();
+  const main = clean(font) || 'JetBrains Mono';
+  const fallbackName = clean(fallback);
+  return `"${main}", ${fallbackName ? `"${fallbackName}", ` : ''}"SF Mono", Menlo, Monaco, ui-monospace, monospace`;
+}
+
 interface TerminalPanelProps {
   terminalId: string;
   onTerminated?: (terminalId: string) => void;
@@ -22,6 +29,8 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
     simulateTerminalReconnect,
     terminateTerminal,
     addDetectedPort,
+    selectSession,
+    settings,
   } = useDemo();
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -30,7 +39,7 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
   addPortRef.current = addDetectedPort;
 
   const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
-  const [opening, setOpening] = useState(false);
+  const [openingKey, setOpeningKey] = useState<string | null>(null);
 
   const info = terminals.find((t) => t.id === terminalId);
   const acct = accounts.find((a) => a.id === info?.accountId);
@@ -43,9 +52,9 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
 
     const term = new XTerm({
       cursorBlink: true,
-      fontSize: 12.5,
+      fontSize: settings.terminalFontSize || 12.5,
       lineHeight: 1.35,
-      fontFamily: '"JetBrains Mono", "SF Mono", Menlo, Monaco, ui-monospace, monospace',
+      fontFamily: terminalFontStack(settings.terminalFont, settings.terminalFallbackFont),
       theme: {
         background: '#101318',
         foreground: '#dbe5f0',
@@ -244,38 +253,73 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terminalId, Boolean(info), isLiveMode, apiClient, reconnectSeq]);
 
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.fontFamily = terminalFontStack(settings.terminalFont, settings.terminalFallbackFont);
+    term.options.fontSize = settings.terminalFontSize || 12.5;
+  }, [settings.terminalFont, settings.terminalFallbackFont, settings.terminalFontSize]);
+
   if (!info) {
-    const canOpenActive = Boolean(
-      isLiveMode && activeAccount && activeSession && !activeSession.remoteOnly && onOpenSessionTerminal,
+    const activeSessions = accounts.flatMap((account) =>
+      account.sessions
+        .filter((session) => !session.remoteOnly)
+        .map((session) => ({ account, session })),
     );
+    if (isLiveMode && onOpenSessionTerminal && activeSessions.length > 0) {
+      return (
+        <div className="workbench-scroll flex h-full flex-col items-center justify-center overflow-y-auto bg-[#101318] p-6 text-text-primary">
+          <div className="w-full max-w-xl space-y-4">
+            <div className="text-center">
+              <h2 className="text-base font-semibold text-text-primary">欢迎使用 Colab GUI</h2>
+              <p className="mt-1 text-xs text-text-secondary">选择一个当前活动的会话打开 SSH 终端</p>
+            </div>
+            <div className="space-y-2">
+              {activeSessions.map(({ account, session }) => {
+                const key = `${account.id}::${session.name}`;
+                const busy = openingKey !== null;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setOpeningKey(key);
+                      selectSession(account.id, session.name);
+                      void Promise.resolve(onOpenSessionTerminal(account.id, session.name)).finally(
+                        () => setOpeningKey(null),
+                      );
+                    }}
+                    className="flex w-full items-center justify-between gap-3 rounded-lg bg-panel/80 px-3 py-2.5 text-left transition-colors hover:bg-hover disabled:cursor-wait disabled:opacity-70"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-mono text-xs font-medium text-text-primary">
+                        {session.name}
+                      </div>
+                      <div className="mt-0.5 truncate text-[11px] text-text-muted">
+                        {account.email} · {session.accelerator}
+                        {session.highMem ? ' · HM' : ''}
+                      </div>
+                    </div>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-teal-soft px-2.5 py-1 text-xs font-medium text-teal-accent">
+                      <Terminal className="h-3.5 w-3.5" />
+                      {openingKey === key ? '正在连接…' : '打开终端'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-[#101318] p-4 text-center text-xs text-text-muted">
-        {canOpenActive ? (
-          <>
-            <p>当前会话 <span className="font-mono text-text-primary">{activeSession!.name}</span> 尚未打开终端窗口。</p>
-            <button
-              type="button"
-              disabled={opening}
-              onClick={() => {
-                if (!onOpenSessionTerminal || !activeAccount || !activeSession) return;
-                setOpening(true);
-                void Promise.resolve(onOpenSessionTerminal(activeAccount.id, activeSession.name)).finally(() => {
-                  setOpening(false);
-                });
-              }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-teal-soft px-3 text-xs font-medium text-teal-accent transition-colors hover:bg-teal-accent/25 disabled:cursor-wait disabled:opacity-60"
-            >
-              <Terminal className="h-3.5 w-3.5" />
-              {opening ? '正在建立 SSH 连接…' : `打开 SSH 终端 (${activeSession!.name})`}
-            </button>
-          </>
-        ) : (
-          <p>
-            {isLiveMode
-              ? '从左侧账号会话面板创建或选择运行中的会话，再点击「终端」连接 SSH。'
-              : '该终端会话已结束，可从左侧账号会话面板重新打开。'}
-          </p>
-        )}
+        <p>
+          {isLiveMode
+            ? '当前没有活动会话，请先在左侧账号面板创建或接管会话。'
+            : '该终端会话已结束，可从左侧账号会话面板重新打开。'}
+        </p>
       </div>
     );
   }

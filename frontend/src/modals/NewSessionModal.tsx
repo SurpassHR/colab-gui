@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Cpu } from 'lucide-react';
 import type { Accelerator } from '../api/types';
 import { ModalDialog } from '../components/ModalDialog';
+import { Select } from '../components/Select';
 import { useDemo } from '../demo/mockStore';
 
 interface NewSessionModalProps {
@@ -50,17 +51,16 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-text-secondary">所属 Google 账号</label>
-            <select
+            <Select
               value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
-              className="h-9 w-full rounded-md bg-canvas px-2.5 text-xs text-text-primary focus:bg-raised focus:outline-none"
-            >
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.email} ({a.usage.paidComputeUnitsBalance.toFixed(1)} CU)
-                </option>
-              ))}
-            </select>
+              onChange={setAccountId}
+              options={accounts.map((a) => ({
+                value: a.id,
+                label: `${a.email} (${a.usage.paidComputeUnitsBalance.toFixed(1)} CU)`,
+              }))}
+              filterable
+              placeholder="选择 Google 账号"
+            />
           </div>
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-text-secondary">会话名称</label>

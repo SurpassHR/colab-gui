@@ -208,7 +208,7 @@ const INITIAL_TERMINALS: TerminalInfo[] = [
     id: 'term-1',
     accountId: 'acc-alice',
     sessionName: 'train-a100',
-    title: 'train-a100 (bash)',
+    title: 'train-a100 (zsh)',
     status: 'connected',
     bufferBytes: 4820,
     maxBufferBytes: 262144,
@@ -347,6 +347,7 @@ interface DemoContextValue {
   telemetry: TelemetrySnapshot;
   uploads: UploadProgress[];
   settings: AppSettings;
+  settingsLoaded: boolean;
   mountJob: DriveMountJob | null;
   toasts: ToastMessage[];
   selectSession: (accountId: string, sessionName: string) => void;
@@ -423,7 +424,16 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     defaultMountPath: '/content/drive',
     autoForwardPorts: false,
     authBrowserMode: 'chrome',
+    terminalShell: 'zsh',
+    terminalAutoInstallZsh: true,
+    terminalAutoInstallOhMyZsh: true,
+    terminalLocale: 'C.UTF-8',
+    terminalFont: 'JetBrains Mono',
+    terminalFallbackFont: 'PingFang SC',
+    terminalFontSize: 12.5,
+    showWelcomePage: true,
   });
+  const [settingsLoaded, setSettingsLoaded] = useState(!isDesktopInitial);
 
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(
     isDesktopInitial
@@ -556,6 +566,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     );
     setAccounts(hydrated);
     if (cfg) setSettings(cfg);
+    setSettingsLoaded(true);
     setBrowserProfiles(profiles);
     setTerminals((prev) => {
       const seqById = new Map(prev.map((t) => [t.id, t.reconnectSeq]));
@@ -628,7 +639,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           browserMode: 'chrome',
           browser: payload.browser || undefined,
           browserProfileDirectory: payload.browserProfileDirectory || undefined,
-          logs: [`已拦截授权链接，正在用原生 Chrome 打开…`],
+          logs: [`已拦截授权链接，正在用系统默认浏览器打开…`],
         };
         const authKey = payload.mountJobId || payload.authUrl;
         const alreadyOpened = authKey ? openedAuthJobsRef.current.has(authKey) : false;
@@ -638,13 +649,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           logs: [...(prev?.logs ?? []), ...job.logs],
         }));
         if (!alreadyOpened && payload.authUrl) {
-          void getPlatformBridge().openAuthWindow({
-            accountId: payload.accountId,
-            url: payload.authUrl,
-            mode: 'chrome',
-            browser: payload.browser || undefined,
-            profileDirectory: payload.browserProfileDirectory || undefined,
-          });
+          void getPlatformBridge().openExternalUrl(payload.authUrl);
         }
       } else if (type === 'drive_mounted') {
         setMountJob((prev) =>
@@ -1061,7 +1066,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           `[colab] Mounting Google Drive to '${targetPath}' on ${sessionName}...`,
           '[colab] Intercepted Drive Auth Request (authType=dfs_ephemeral).',
           `[colab] REQUIRED: Google Drive Authorization needed for ${acct.email}.`,
-          '[colab] 已拦截授权链接，准备在原生 Chrome 对应账号窗口中打开…',
+          '[colab] 已拦截授权链接，准备在系统默认浏览器中打开…',
         ],
       };
       setMountJob(job);
@@ -1231,7 +1236,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         id: nextId('term'),
         accountId,
         sessionName,
-        title: `${sessionName} (bash)`,
+        title: `${sessionName} (${settings.terminalShell})`,
         status: 'connected',
         bufferBytes: 1240,
         maxBufferBytes: 262144,
@@ -1240,7 +1245,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       pushToast({ title: `已新建终端：${sessionName}`, detail: '复用现有 SSH 多路连接，避免 HTTP 429', tone: 'info' });
       return term;
     },
-    [isDesktopInitial, pushToast],
+    [isDesktopInitial, pushToast, settings.terminalShell],
   );
 
   const terminateTerminal = useCallback(
@@ -1524,6 +1529,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     telemetry,
     uploads,
     settings,
+    settingsLoaded,
     mountJob,
     toasts,
     selectSession,

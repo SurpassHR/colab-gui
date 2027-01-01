@@ -19,7 +19,7 @@ import { BrandIcon } from './components/BrandIcon';
 import type { FileEntry, PanelKind, UpdateStatus } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
 import { getPlatformBridge } from './platform/bridge';
-import { loadSavedLayout, PANEL_META, PANEL_MIN_SIZE, saveLayout } from './layout/presets';
+import { applyPreset, loadSavedLayout, PANEL_META, PANEL_MIN_SIZE, saveLayout } from './layout/presets';
 import { AccountsPanel } from './panels/AccountsPanel';
 import { FilePreviewPanel } from './panels/FilePreviewPanel';
 import { FileTreePanel } from './panels/FileTreePanel';
@@ -84,10 +84,19 @@ function PanelTab(props: IDockviewPanelHeaderProps) {
   );
 }
 
-function FixedPanelGate({ kind, children }: { kind: PanelKind; children: ReactNode }) {
+function FixedPanelGate({
+  kind,
+  panelId,
+  children,
+}: {
+  kind: PanelKind;
+  panelId?: string;
+  children: ReactNode;
+}) {
   const { closedPanels } = useContext(PanelLayoutContext);
+  const hidden = closedPanels.has(kind) && (!panelId || panelId === PANEL_META[kind].id);
   return (
-    <div className={closedPanels.has(kind) ? 'hidden h-full min-h-0' : 'h-full min-h-0 overflow-hidden'}>
+    <div className={hidden ? 'hidden h-full min-h-0' : 'h-full min-h-0 overflow-hidden'}>
       {children}
     </div>
   );
@@ -115,6 +124,8 @@ function Workbench() {
     createTerminal,
     startDriveMount,
     toasts,
+    settings,
+    settingsLoaded,
     dismissToast,
   } = useDemo();
 
@@ -123,6 +134,12 @@ function Workbench() {
   const terminalsRef = useRef(terminals);
   terminalsRef.current = terminals;
   const openingSessionsRef = useRef<Set<string>>(new Set());
+  const dismissedTerminalIdsRef = useRef<Set<string>>(new Set());
+  const startupAppliedRef = useRef(false);
+  const pendingRestorePanelsRef = useRef<Map<string, { accountId: string; sessionName: string }>>(
+    new Map(),
+  );
+  const restoringPanelsRef = useRef<Set<string>>(new Set());
   const [addAccountOpen, setAddAccountOpen] = useState(false);
   const [newSessionAccountId, setNewSessionAccountId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -139,7 +156,13 @@ function Workbench() {
   const panelsPopoverRef = useRef<HTMLDivElement>(null);
 
   const attachTerminalPanel = useCallback(
-    (api: DockviewApi, termId: string, sessionName: string, liveIds?: Set<string>) => {
+    (
+      api: DockviewApi,
+      termId: string,
+      accountId: string,
+      sessionName: string,
+      liveIds?: Set<string>,
+    ) => {
       const panelId = `panel-${termId}`;
       const existing = api.getPanel(panelId);
       if (existing) {
@@ -150,8 +173,8 @@ function Workbench() {
       const panel = api.addPanel({
         id: panelId,
         component: 'terminal',
-        title: `${sessionName} · bash`,
-        params: { terminalId: termId },
+        title: `${sessionName} · ${settings.terminalShell}`,
+        params: { terminalId: termId, accountId, sessionName },
         position: existingTerm ? { referencePanel: existingTerm, direction: 'within' } : undefined,
         ...PANEL_MIN_SIZE.terminal,
       });
@@ -160,6 +183,9 @@ function Workbench() {
       if (liveIds) {
         for (const p of [...api.panels]) {
           if (p.id === panelId || p.view.contentComponent !== 'terminal') continue;
+          if (pendingRestorePanelsRef.current.has(p.id) || restoringPanelsRef.current.has(p.id)) {
+            continue;
+          }
           const pid = (p.params as { terminalId?: string } | undefined)?.terminalId;
           if (pid && !liveIds.has(pid)) {
             p.api.close();
@@ -167,11 +193,11 @@ function Workbench() {
         }
       }
     },
-    [],
+    [settings.terminalShell],
   );
 
   const openTerminalPanel = useCallback(
-    async (accountId: string, sessionName: string) => {
+    async (accountId: string, sessionName: string, panelId?: string) => {
       const lockKey = `${accountId}::${sessionName}`;
       if (openingSessionsRef.current.has(lockKey)) return;
       openingSessionsRef.current.add(lockKey);
@@ -180,15 +206,25 @@ function Workbench() {
         if (!term) return;
         const api = apiRef.current;
         if (!api) return;
+        if (panelId) {
+          const panel = api.getPanel(panelId);
+          if (panel) {
+            dismissedTerminalIdsRef.current.add(term.id);
+            panel.api.updateParameters({ terminalId: term.id });
+            panel.api.setTitle(`${sessionName} · ${settings.terminalShell}`);
+            panel.api.setActive();
+            return;
+          }
+        }
         const liveIds = isLiveMode
           ? new Set([...terminalsRef.current.map((t) => t.id), term.id])
           : undefined;
-        attachTerminalPanel(api, term.id, sessionName, liveIds);
+        attachTerminalPanel(api, term.id, accountId, sessionName, liveIds);
       } finally {
         openingSessionsRef.current.delete(lockKey);
       }
     },
-    [attachTerminalPanel, createTerminal, isLiveMode],
+    [attachTerminalPanel, createTerminal, isLiveMode, settings.terminalShell],
   );
 
   const openTerminalRef = useRef(openTerminalPanel);
@@ -202,8 +238,12 @@ function Workbench() {
     if (!isLiveMode || !apiRef.current || terminals.length === 0) return;
     const api = apiRef.current;
     const liveIds = new Set(terminals.map((t) => t.id));
+    for (const id of [...dismissedTerminalIdsRef.current]) {
+      if (!liveIds.has(id)) dismissedTerminalIdsRef.current.delete(id);
+    }
     for (const term of terminals) {
-      attachTerminalPanel(api, term.id, term.sessionName, liveIds);
+      if (dismissedTerminalIdsRef.current.has(term.id)) continue;
+      attachTerminalPanel(api, term.id, term.accountId, term.sessionName, liveIds);
     }
   }, [attachTerminalPanel, isLiveMode, terminals]);
 
@@ -284,16 +324,97 @@ function Workbench() {
   }, [activeSessionKey, activeAccountIdValue, activeSessionNameValue, addPreviewPanel]);
 
   useEffect(() => {
-    if (!dockviewReady) return;
+    if (!dockviewReady || !settingsLoaded || !startupAppliedRef.current) return;
     const api = apiRef.current;
     const panel = api?.getPanel(PANEL_META.terminal.id);
     if (!panel || !activeAccount || !activeSession) return;
-    const term = terminals.find(
-      (t) => t.accountId === activeAccount.id && t.sessionName === activeSession.name,
+    const term = [...terminals]
+      .reverse()
+      .find((t) => t.accountId === activeAccount.id && t.sessionName === activeSession.name);
+    panel.api.updateParameters({
+      terminalId: term?.id ?? '',
+      accountId: activeAccount.id,
+      sessionName: activeSession.name,
+    });
+    panel.api.setTitle(`${activeSession.name} · ${settings.terminalShell}`);
+  }, [dockviewReady, settingsLoaded, activeAccount?.id, activeAccount, activeSession?.name, activeSession, terminals, settings.terminalShell]);
+
+  useEffect(() => {
+    if (!dockviewReady || !settingsLoaded || startupAppliedRef.current) return;
+    const api = apiRef.current;
+    if (!api) return;
+    startupAppliedRef.current = true;
+    if (settings.showWelcomePage) {
+      applyPreset(api);
+      return;
+    }
+    loadSavedLayout(api, window.localStorage);
+    const candidates = accounts.flatMap((account) =>
+      account.sessions
+        .filter((session) => !session.remoteOnly)
+        .map((session) => ({ accountId: account.id, sessionName: session.name })),
     );
-    panel.api.updateParameters({ terminalId: term?.id ?? '' });
-    panel.api.setTitle(`${activeSession.name} · bash`);
-  }, [dockviewReady, activeAccount?.id, activeAccount, activeSession?.name, activeSession, terminals]);
+    for (const panel of api.panels) {
+      if (panel.view.contentComponent !== 'terminal') continue;
+      const params = panel.params as
+        | { terminalId?: string; accountId?: string; sessionName?: string }
+        | undefined;
+      let accountId = params?.accountId;
+      let sessionName = params?.sessionName;
+      if (!accountId || !sessionName) {
+        const titleMatch = (panel.title ?? '').match(/^(.+?)\s+·\s+(?:zsh|bash)$/);
+        const titleName = titleMatch?.[1];
+        if (titleName) {
+          const match =
+            candidates.find(
+              (c) => c.accountId === activeAccount?.id && c.sessionName === titleName,
+            ) ?? candidates.find((c) => c.sessionName === titleName);
+          if (match) {
+            accountId = match.accountId;
+            sessionName = match.sessionName;
+          }
+        }
+      }
+      if (accountId && sessionName) {
+        pendingRestorePanelsRef.current.set(panel.id, { accountId, sessionName });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dockviewReady, settingsLoaded]);
+
+  useEffect(() => {
+    if (!isLiveMode || !dockviewReady || !settingsLoaded || !startupAppliedRef.current) return;
+    const api = apiRef.current;
+    if (!api) return;
+    for (const [panelId, info] of [...pendingRestorePanelsRef.current]) {
+      const panel = api.getPanel(panelId);
+      if (!panel) {
+        pendingRestorePanelsRef.current.delete(panelId);
+        continue;
+      }
+      const params = panel.params as { terminalId?: string } | undefined;
+      if (params?.terminalId && terminals.some((t) => t.id === params.terminalId)) {
+        pendingRestorePanelsRef.current.delete(panelId);
+        continue;
+      }
+      if (restoringPanelsRef.current.has(panelId)) continue;
+      restoringPanelsRef.current.add(panelId);
+      void createTerminal(info.accountId, info.sessionName).then((term) => {
+        restoringPanelsRef.current.delete(panelId);
+        pendingRestorePanelsRef.current.delete(panelId);
+        if (!term) return;
+        dismissedTerminalIdsRef.current.add(term.id);
+        const target = api.getPanel(panelId);
+        if (!target) return;
+        target.api.updateParameters({
+          terminalId: term.id,
+          accountId: info.accountId,
+          sessionName: info.sessionName,
+        });
+        target.api.setTitle(`${info.sessionName} · ${settings.terminalShell}`);
+      });
+    }
+  }, [dockviewReady, settingsLoaded, isLiveMode, terminals, createTerminal, settings.terminalShell]);
 
   const closePanel = useCallback((kind: PanelKind) => {
     setClosedPanels((prev) => {
@@ -335,8 +456,13 @@ function Workbench() {
 
   const handleReady = useCallback((event: DockviewReadyEvent) => {
     apiRef.current = event.api;
-    loadSavedLayout(event.api, window.localStorage);
     setDockviewReady(true);
+
+    event.api.onDidRemovePanel((panel) => {
+      if (panel.view.contentComponent !== 'terminal') return;
+      const tid = (panel.params as { terminalId?: string } | undefined)?.terminalId;
+      if (tid) dismissedTerminalIdsRef.current.add(tid);
+    });
 
     event.api.onDidLayoutChange(() => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
@@ -436,8 +562,13 @@ function Workbench() {
         </FixedPanelGate>
       ),
       terminal: (props: IDockviewPanelProps<{ terminalId: string }>) => (
-        <FixedPanelGate kind="terminal">
-          <TerminalPanel terminalId={props.params.terminalId} onOpenSessionTerminal={stableOpenTerminal} />
+        <FixedPanelGate kind="terminal" panelId={props.api.id}>
+          <TerminalPanel
+            terminalId={props.params.terminalId}
+            onOpenSessionTerminal={(accountId, sessionName) =>
+              openTerminalRef.current(accountId, sessionName, props.api.id)
+            }
+          />
         </FixedPanelGate>
       ),
       preview: (

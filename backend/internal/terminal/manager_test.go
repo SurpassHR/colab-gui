@@ -79,7 +79,7 @@ func TestTerminalRingBufferReplays256KBOnReattach(t *testing.T) {
 		id:          "term-test",
 		accountID:   "acc-1",
 		sessionName: "s1",
-		title:       "s1 · bash",
+		title:       "s1 · zsh",
 		sshSess:     fs,
 		stdin:       fs.stdinW,
 		ring:        NewRingBuffer(DefaultRingBufferSize),

@@ -57,7 +57,7 @@ func New(opts Options) *Server {
 		hub.Publish(Event{Type: e.Type, Data: e.Data})
 	})
 	bus := sshbus.NewBus(runner, opts.Store)
-	termMgr := terminal.NewManager(bus)
+	termMgr := terminal.NewManager(bus, opts.Store)
 	portsMgr := ports.NewManager(bus, opts.Store, func(evtType string, data any) {
 		hub.Publish(Event{Type: evtType, Data: data})
 	})

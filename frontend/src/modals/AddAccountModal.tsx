@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, ExternalLink, Globe, Shield } from 'lucide-react';
 import { ModalDialog } from '../components/ModalDialog';
+import { Select } from '../components/Select';
 import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
 
@@ -142,23 +143,24 @@ export function AddAccountModal({ open, onClose }: AddAccountModalProps) {
           </p>
 
           <div className="mt-3 space-y-2">
-            <select
+            <Select
               value={selectedProfile ? selectedProfile.id : ISOLATED_VALUE}
-              onChange={(e) => {
-                setSelectedProfileId(e.target.value);
+              onChange={(value) => {
+                setSelectedProfileId(value);
                 setAuthError(null);
               }}
-              className="h-9 w-full rounded-md bg-panel px-2.5 text-xs text-text-primary focus:bg-raised focus:outline-none"
-            >
-              {chromiumProfiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.browser.toUpperCase()} · {p.profileName}
-                  {p.emailHint ? ` (${p.emailHint})` : ''}
-                  {p.profileDirectory ? ` [${p.profileDirectory}]` : ''}
-                </option>
-              ))}
-              <option value={ISOLATED_VALUE}>独立新建隔离 Chrome 环境（不复用现有 Profile）</option>
-            </select>
+              options={[
+                ...chromiumProfiles.map((p) => ({
+                  value: p.id,
+                  label: `${p.browser.toUpperCase()} · ${p.profileName}${
+                    p.emailHint ? ` (${p.emailHint})` : ''
+                  }${p.profileDirectory ? ` [${p.profileDirectory}]` : ''}`,
+                })),
+                { value: ISOLATED_VALUE, label: '独立新建隔离 Chrome 环境（不复用现有 Profile）' },
+              ]}
+              filterable
+              ariaLabel="Chrome 配置"
+            />
           </div>
         </div>
 
