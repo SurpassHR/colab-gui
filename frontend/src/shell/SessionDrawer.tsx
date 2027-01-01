@@ -19,6 +19,7 @@ import {
   RefreshCw,
   Rocket,
   Search,
+  Terminal,
   Upload,
   X,
 } from 'lucide-react';
@@ -44,6 +45,7 @@ interface SessionDrawerProps {
   onToggleSplit: () => void;
   onClose: () => void;
   onExpandSftp: () => void;
+  onCdInTerminal?: (path: string) => void;
   onOpenPreview: (entry: FileEntry) => void;
   onOpenDeployLog: (deploy: DeploymentInfo) => void;
   onOpenNewSession: (accountId: string) => void;
@@ -62,6 +64,7 @@ export function SessionDrawer({
   onToggleSplit,
   onClose,
   onExpandSftp,
+  onCdInTerminal,
   onOpenPreview,
   onOpenDeployLog,
   onOpenNewSession,
@@ -455,6 +458,17 @@ export function SessionDrawer({
           {/* Row 3: SFTP action toolbar */}
           <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-[#252c38] bg-[#151920] px-2 text-text-secondary">
             <div className="flex items-center gap-0.5">
+              {onCdInTerminal && (
+                <button
+                  type="button"
+                  onClick={() => onCdInTerminal(currentPath)}
+                  title="在终端执行 cd 到当前目录"
+                  aria-label="在终端执行 cd 到当前目录"
+                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
+                >
+                  <Terminal className="h-3.5 w-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCopyPath}

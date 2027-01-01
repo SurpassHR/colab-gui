@@ -175,7 +175,23 @@ export function SessionWorkspace({
   const accelMismatch =
     Boolean(telemetry.requestedAccelerator) && telemetry.acceleratorMatch === false;
 
-  const drawerNode = drawerOpen ? (
+  const handleCdInTerminal = (dirPath: string) => {
+    const escaped = `'${dirPath.replace(/'/g, `'\\''`)}'`;
+    if (!primaryTermId) {
+      navigator.clipboard?.writeText(`cd ${escaped}`).catch(() => {});
+      pushToast({ title: '已复制 cd 命令', detail: `cd ${escaped}`, tone: 'info' });
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent('colab:terminal-send-input', {
+        detail: { terminalId: primaryTermId, data: `cd ${escaped}\r` },
+      }),
+    );
+    pushToast({ title: '已在终端切换工作目录', detail: dirPath, tone: 'info' });
+  };
+
+  // Only mount the side drawer for the currently active tab to avoid duplicate hidden effects
+  const drawerNode = drawerOpen && isActive ? (
     <SessionDrawer
       accountId={accountId}
       sessionName={sessionName}
@@ -189,6 +205,7 @@ export function SessionWorkspace({
       onToggleSplit={handleToggleSplit}
       onClose={() => onDrawerOpenChange(false)}
       onExpandSftp={onExpandSftp}
+      onCdInTerminal={handleCdInTerminal}
       onOpenPreview={onOpenPreview}
       onOpenDeployLog={onOpenDeployLog}
       onOpenNewSession={onOpenNewSession}

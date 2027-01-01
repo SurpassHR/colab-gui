@@ -147,6 +147,16 @@ export function TerminalPanel({
         }
       });
 
+      const onSendInput = (evt: Event) => {
+        const detail = (evt as CustomEvent<{ terminalId?: string; data?: string }>).detail;
+        if (!detail || detail.terminalId !== terminalId || !detail.data) return;
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(new TextEncoder().encode(detail.data));
+          term.focus();
+        }
+      };
+      window.addEventListener('colab:terminal-send-input', onSendInput);
+
       const liveObserver = new ResizeObserver(() => {
         window.requestAnimationFrame(() => {
           safeFit();
@@ -158,6 +168,7 @@ export function TerminalPanel({
       return () => {
         disposed = true;
         window.cancelAnimationFrame(rafId);
+        window.removeEventListener('colab:terminal-send-input', onSendInput);
         liveObserver.disconnect();
         liveDataDisp.dispose();
         // Close WS ONLY — never terminate backend PTY on unmount/reload
@@ -243,6 +254,19 @@ export function TerminalPanel({
       }
     });
 
+    const onMockSendInput = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ terminalId?: string; data?: string }>).detail;
+      if (!detail || detail.terminalId !== terminalId || !detail.data) return;
+      const clean = detail.data.replace(/[\r\n]+$/, '');
+      if (clean) {
+        term.writeln(clean);
+        runCommand(clean);
+        term.write(prompt);
+        term.focus();
+      }
+    };
+    window.addEventListener('colab:terminal-send-input', onMockSendInput);
+
     const observer = new ResizeObserver(() => {
       window.requestAnimationFrame(safeFit);
     });
@@ -251,6 +275,7 @@ export function TerminalPanel({
     return () => {
       disposed = true;
       window.cancelAnimationFrame(rafId);
+      window.removeEventListener('colab:terminal-send-input', onMockSendInput);
       observer.disconnect();
       dataDisp.dispose();
       term.dispose();

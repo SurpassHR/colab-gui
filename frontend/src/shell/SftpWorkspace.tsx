@@ -327,6 +327,7 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
   };
 
   const localParts = localPath.split(/[\\/]/).filter(Boolean);
+  const isWinLocal = /^[a-zA-Z]:/.test(localPath);
   const remoteParts = remotePath.split('/').filter(Boolean);
 
   const toggleSort = (
@@ -437,9 +438,14 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
                   <Home className="h-3.5 w-3.5" />
                 </button>
                 <div className="ml-1 flex items-center font-mono text-[11px]">
-                  <span className="text-text-muted">/</span>
+                  {!isWinLocal && <span className="text-text-muted">/</span>}
                   {localParts.map((part, idx) => {
-                    const full = '/' + localParts.slice(0, idx + 1).join('/');
+                    const joined = localParts.slice(0, idx + 1);
+                    const full = isWinLocal
+                      ? idx === 0
+                        ? `${part}\\`
+                        : joined.join('\\')
+                      : `/${joined.join('/')}`;
                     const last = idx === localParts.length - 1;
                     return (
                       <React.Fragment key={full}>
@@ -452,7 +458,7 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
                         >
                           {part}
                         </button>
-                        {!last && <span className="text-text-muted">/</span>}
+                        {!last && <span className="text-text-muted">{isWinLocal ? '\\' : '/'}</span>}
                       </React.Fragment>
                     );
                   })}

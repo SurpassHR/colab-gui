@@ -94,6 +94,20 @@ function SettingsWindowContent() {
     setDirty(false);
   };
 
+  useEffect(() => {
+    if (!dirty) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        updateSettings(draft);
+        void bridge.notifySettingsUpdated(draft as unknown as Record<string, unknown>);
+        setDirty(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [bridge, dirty, draft, updateSettings]);
+
   const handleCheckUpdates = async () => {
     setCheckingUpdate(true);
     setCheckFeedback(null);
