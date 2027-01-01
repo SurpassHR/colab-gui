@@ -47,6 +47,9 @@ export function findBrowserBinary(
   preferred?: string,
   platform: NodeJS.Platform = process.platform,
 ): string | null {
+  const env = process.env;
+  const winPath = (base: string | undefined, ...parts: string[]) =>
+    base ? path.win32.join(base, ...parts) : '';
   const byBrowser: Record<string, string[]> =
     platform === 'darwin'
       ? {
@@ -55,12 +58,32 @@ export function findBrowserBinary(
           brave: ['/Applications/Brave Browser.app/Contents/MacOS/Brave Browser'],
           edge: ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
         }
-      : {
-          chrome: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'],
-          chromium: ['/usr/bin/chromium', '/usr/bin/chromium-browser'],
-          brave: ['/usr/bin/brave-browser'],
-          edge: ['/usr/bin/microsoft-edge'],
-        };
+      : platform === 'win32'
+        ? {
+            chrome: [
+              winPath(env.PROGRAMFILES, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+              winPath(env['PROGRAMFILES(X86)'], 'Google', 'Chrome', 'Application', 'chrome.exe'),
+              winPath(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+            ].filter(Boolean),
+            chromium: [
+              winPath(env.PROGRAMFILES, 'Chromium', 'Application', 'chrome.exe'),
+              winPath(env.LOCALAPPDATA, 'Chromium', 'Application', 'chrome.exe'),
+            ].filter(Boolean),
+            brave: [
+              winPath(env.PROGRAMFILES, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+              winPath(env.LOCALAPPDATA, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+            ].filter(Boolean),
+            edge: [
+              winPath(env['PROGRAMFILES(X86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+              winPath(env.PROGRAMFILES, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+            ].filter(Boolean),
+          }
+        : {
+            chrome: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable'],
+            chromium: ['/usr/bin/chromium', '/usr/bin/chromium-browser'],
+            brave: ['/usr/bin/brave-browser'],
+            edge: ['/usr/bin/microsoft-edge'],
+          };
 
   if (preferred && byBrowser[preferred.toLowerCase()]) {
     for (const c of byBrowser[preferred.toLowerCase()]) {

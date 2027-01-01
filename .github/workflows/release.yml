@@ -18,6 +18,8 @@ jobs:
             platform: mac
           - os: ubuntu-latest
             platform: linux
+          - os: windows-latest
+            platform: win
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -54,10 +56,13 @@ jobs:
             (cd backend && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o bin/colab-gui-server-arm64 ./cmd/colab-gui-server)
             lipo -create backend/bin/colab-gui-server-amd64 backend/bin/colab-gui-server-arm64 -output backend/bin/colab-gui-server
             rm -f backend/bin/colab-gui-server-amd64 backend/bin/colab-gui-server-arm64
+            chmod +x backend/bin/colab-gui-server
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            (cd backend && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o bin/colab-gui-server.exe ./cmd/colab-gui-server)
           else
             (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/colab-gui-server ./cmd/colab-gui-server)
+            chmod +x backend/bin/colab-gui-server
           fi
-          chmod +x backend/bin/colab-gui-server
 
       - name: Build frontend
         run: |
@@ -83,6 +88,7 @@ jobs:
             desktop/release/*.zip
             desktop/release/*.dmg
             desktop/release/*.AppImage
+            desktop/release/*.exe
             desktop/release/latest*.yml
             desktop/release/*.blockmap
           if-no-files-found: error

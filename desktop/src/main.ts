@@ -300,6 +300,9 @@ async function createMainWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.xmsthc.colabgui');
+  }
   await session.defaultSession.setProxy({ mode: 'direct' });
   if (process.platform === 'darwin' && app.dock) {
     const appIconPath = getAppIconPath();

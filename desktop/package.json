@@ -34,8 +34,8 @@
     ],
     "extraResources": [
       {
-        "from": "../backend/bin/colab-gui-server",
-        "to": "backend/colab-gui-server"
+        "from": "../backend/bin",
+        "to": "backend"
       },
       {
         "from": "../frontend/dist",
@@ -81,7 +81,25 @@
         "owner": "SurpassHR",
         "repo": "colab-gui"
       }
-    ]
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   },
   "description": "Colab GUI desktop workbench",
   "author": "SurpassHR"

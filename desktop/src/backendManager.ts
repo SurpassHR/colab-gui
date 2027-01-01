@@ -14,9 +14,10 @@ export function resolveBackendBinary(): string {
   if (process.env.COLAB_GUI_BACKEND_BIN && fs.existsSync(process.env.COLAB_GUI_BACKEND_BIN)) {
     return process.env.COLAB_GUI_BACKEND_BIN;
   }
+  const binaryName = process.platform === 'win32' ? 'colab-gui-server.exe' : 'colab-gui-server';
   const candidates = [
-    path.resolve(__dirname, '../../backend/bin/colab-gui-server'),
-    path.resolve(process.resourcesPath ?? '', 'backend/colab-gui-server'),
+    path.resolve(__dirname, '../../backend/bin', binaryName),
+    path.resolve(process.resourcesPath ?? '', 'backend', binaryName),
   ];
   for (const c of candidates) {
     if (c && fs.existsSync(c)) return c;
