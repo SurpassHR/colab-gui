@@ -65,7 +65,12 @@
       ],
       "icon": "assets/icon.icns",
       "category": "public.app-category.developer-tools",
-      "identity": null
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "binaries": [
+        "Contents/Resources/backend/colab-gui-server"
+      ]
     },
     "linux": {
       "target": [

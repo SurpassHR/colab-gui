@@ -57,3 +57,9 @@ git push origin v0.2.0
 ```
 
 已安装的应用启动时会自动检查 GitHub Release（之后每 6 小时检查一次）。检测到新版本后会显示更新提示，点击「立即更新」即可下载并在完成后自动重启安装。macOS 未签名构建更新时可能需要在系统设置中允许打开应用；Windows 安装与自动更新由 NSIS 安装包支持。
+
+如通过浏览器下载的 macOS 安装包（未配置 Apple Developer ID 签名与公证）在首次打开时提示「已损坏，无法打开」，可执行以下命令移除隔离属性后再打开：
+
+```bash
+xattr -cr "/Applications/Colab GUI.app"
+```
