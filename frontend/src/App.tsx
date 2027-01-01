@@ -15,11 +15,12 @@ import {
   X,
 } from 'lucide-react';
 import { BrandIcon } from './components/BrandIcon';
-import type { FileEntry, PanelKind, UpdateStatus } from './api/types';
+import type { DeploymentInfo, FileEntry, PanelKind, UpdateStatus } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
 import { getPlatformBridge } from './platform/bridge';
 import { applyPreset, loadSavedLayout, PANEL_META, PANEL_MIN_SIZE, saveLayout } from './layout/presets';
 import { AccountsPanel } from './panels/AccountsPanel';
+import { DeployLogPanel } from './panels/DeployLogPanel';
 import { FilePreviewPanel } from './panels/FilePreviewPanel';
 import { FileTreePanel } from './panels/FileTreePanel';
 import { PortsPanel } from './panels/PortsPanel';
@@ -285,6 +286,34 @@ function Workbench() {
     addPreviewPanel(api, entry, accountId, sessionName);
   }, [addPreviewPanel]);
 
+  const openDeployLogPanel = useCallback((deploy: DeploymentInfo) => {
+    const api = apiRef.current;
+    if (!api) return;
+    const panelId = `panel-deploy-${deploy.deployId}`;
+    const existing = api.getPanel(panelId);
+    if (existing) {
+      existing.api.setActive();
+      return;
+    }
+    const existingTerm = api.panels.find((p) => p.view.contentComponent === 'terminal');
+    const existingDeploy = api.panels.find((p) => p.view.contentComponent === 'deploy-log');
+    const anchor = existingTerm ?? existingDeploy ?? api.getPanel(PANEL_META.files.id);
+    const panel = api.addPanel({
+      id: panelId,
+      component: 'deploy-log',
+      title: `部署 · ${deploy.templateName}`,
+      params: { deployId: deploy.deployId },
+      position: anchor
+        ? {
+            referencePanel: anchor,
+            direction: existingTerm || existingDeploy ? ('within' as const) : ('right' as const),
+          }
+        : undefined,
+      ...PANEL_MIN_SIZE.terminal,
+    });
+    panel.api.setActive();
+  }, []);
+
   const activeSessionKey = activeAccount && activeSession ? `${activeAccount.id}::${activeSession.name}` : '';
   const activeAccountIdValue = activeAccount?.id ?? '';
   const activeSessionNameValue = activeSession?.name ?? '';
@@ -546,6 +575,7 @@ function Workbench() {
             onOpenAddAccount={() => setAddAccountOpen(true)}
             onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
             onOpenTerminal={stableOpenTerminal}
+            onOpenDeployLog={openDeployLogPanel}
           />
         </FixedPanelGate>
       ),
@@ -589,8 +619,20 @@ function Workbench() {
             文件信息缺失，请重新打开预览
           </div>
         ),
+      'deploy-log': (props: IDockviewPanelProps<{ deployId?: string }>) =>
+        props.params?.deployId ? (
+          <DeployLogPanel
+            deployId={props.params.deployId}
+            onOpenTerminal={stableOpenTerminal}
+            onRedeployed={openDeployLogPanel}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center bg-[#101318] text-xs text-text-muted">
+            部署信息缺失，请从会话列表重新打开部署日志
+          </div>
+        ),
     }),
-    [openPreviewPanel, stableOpenTerminal],
+    [openDeployLogPanel, openPreviewPanel, stableOpenTerminal],
   );
 
   return (
@@ -741,6 +783,7 @@ function Workbench() {
         open={Boolean(newSessionAccountId)}
         defaultAccountId={newSessionAccountId ?? ''}
         onClose={() => setNewSessionAccountId(null)}
+        onDeploymentStarted={openDeployLogPanel}
       />
       <SettingsModal
         open={settingsOpen}

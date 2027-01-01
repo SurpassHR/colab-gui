@@ -4,18 +4,36 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Rocket,
   Square,
   Terminal,
   Trash2,
   UserPlus,
 } from 'lucide-react';
+import type { DeploymentInfo } from '../api/types';
 import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
+import { DEPLOY_STATUS_LABELS, isTerminalDeploymentStatus } from './DeployLogPanel';
 
 interface AccountsPanelProps {
   onOpenAddAccount: () => void;
   onOpenNewSession: (accountId: string) => void;
   onOpenTerminal: (accountId: string, sessionName: string) => void;
+  onOpenDeployLog?: (deploy: DeploymentInfo) => void;
+}
+
+function findSessionDeployment(
+  deployments: DeploymentInfo[],
+  accountId: string,
+  sessionName: string,
+): DeploymentInfo | undefined {
+  const matches = deployments.filter(
+    (d) => d.accountId === accountId && d.sessionName === sessionName,
+  );
+  if (matches.length === 0) return undefined;
+  const active = matches.find((d) => !isTerminalDeploymentStatus(d.status));
+  if (active) return active;
+  return [...matches].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
 }
 
 function formatEstimatedHours(balance: number, rate: number): string | null {
@@ -29,9 +47,11 @@ export function AccountsPanel({
   onOpenAddAccount,
   onOpenNewSession,
   onOpenTerminal,
+  onOpenDeployLog,
 }: AccountsPanelProps) {
   const {
     accounts,
+    deployments,
     activeAccountId,
     activeSessionName,
     selectSession,
@@ -148,6 +168,7 @@ export function AccountsPanel({
                 ) : (
                   acct.sessions.map((session) => {
                     const isActive = acct.id === activeAccountId && session.name === activeSessionName;
+                    const sessionDeploy = findSessionDeployment(deployments, acct.id, session.name);
                     return (
                       <div
                         key={session.name}
@@ -196,6 +217,32 @@ export function AccountsPanel({
                             {session.uptimeMinutes ? `${session.uptimeMinutes}m` : ''}
                           </span>
                         </div>
+
+                        {sessionDeploy && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenDeployLog?.(sessionDeploy);
+                            }}
+                            title="打开部署日志"
+                            className={`mt-1.5 inline-flex max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-opacity hover:opacity-90 ${
+                              sessionDeploy.status === 'running' || sessionDeploy.status === 'completed'
+                                ? 'bg-teal-soft text-teal-accent'
+                                : sessionDeploy.status === 'failed'
+                                  ? 'bg-danger-soft text-danger'
+                                  : isTerminalDeploymentStatus(sessionDeploy.status)
+                                    ? 'bg-canvas text-text-muted'
+                                    : 'bg-amber-soft text-amber-accent'
+                            }`}
+                          >
+                            <Rocket className="h-2.5 w-2.5 shrink-0" />
+                            <span className="truncate">
+                              {sessionDeploy.templateName} ·{' '}
+                              {DEPLOY_STATUS_LABELS[sessionDeploy.status] ?? sessionDeploy.status}
+                            </span>
+                          </button>
+                        )}
 
                         <div
                           className="mt-2 flex flex-wrap items-center gap-1 pt-1.5"
