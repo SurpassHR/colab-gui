@@ -108,12 +108,12 @@ export function TelemetryPanel() {
           </div>
         </section>
 
-        {/* Local Network */}
+        {/* Colab Network */}
         <section className="flex flex-col justify-between gap-2 rounded-lg bg-raised/70 p-3">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-text-primary">
               <Wifi className="h-3.5 w-3.5 text-teal-accent" />
-              本机网络
+              Colab 网络
             </span>
             <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-teal-soft px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-teal-accent">
               {telemetry.colabLatencyMs} ms
@@ -124,19 +124,19 @@ export function TelemetryPanel() {
             <div className="rounded-md bg-canvas px-2.5 py-2">
               <div className="inline-flex items-center gap-1 whitespace-nowrap text-[10.5px] text-text-muted">
                 <ArrowUp className="h-3 w-3 shrink-0 text-amber-accent" />
-                本机上行
+                Colab 上行
               </div>
               <div className="mt-1 whitespace-nowrap font-mono text-sm font-medium tabular-nums text-text-primary">
-                {formatRate(telemetry.localTxKBps)}
+                {formatRate(telemetry.colabTxKBps)}
               </div>
             </div>
             <div className="rounded-md bg-canvas px-2.5 py-2">
               <div className="inline-flex items-center gap-1 whitespace-nowrap text-[10.5px] text-text-muted">
                 <ArrowDown className="h-3 w-3 shrink-0 text-teal-accent" />
-                本机下行
+                Colab 下行
               </div>
               <div className="mt-1 whitespace-nowrap font-mono text-sm font-medium tabular-nums text-text-primary">
-                {formatRate(telemetry.localRxKBps)}
+                {formatRate(telemetry.colabRxKBps)}
               </div>
             </div>
           </div>

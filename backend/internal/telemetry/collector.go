@@ -2,14 +2,12 @@ package telemetry
 
 import (
 	"context"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	gnet "github.com/shirou/gopsutil/v4/net"
 	"github.com/xmsthc/colab-gui/backend/internal/colab"
 	"github.com/xmsthc/colab-gui/backend/internal/config"
 	"github.com/xmsthc/colab-gui/backend/internal/ports"
@@ -27,12 +25,14 @@ type Snapshot struct {
 	GPUMemTotalMB  int                  `json:"gpuMemTotalMB"`
 	DiskUsedGB     float64              `json:"diskUsedGB"`
 	DiskTotalGB    float64              `json:"diskTotalGB"`
-	LocalTxKBps    float64              `json:"localTxKBps"`
-	LocalRxKBps    float64              `json:"localRxKBps"`
+	ColabTxKBps    float64              `json:"colabTxKBps"`
+	ColabRxKBps    float64              `json:"colabRxKBps"`
 	ColabOnline    bool                 `json:"colabOnline"`
 	ColabLatencyMs int64                `json:"colabLatencyMs"`
 	ProxyActive    bool                 `json:"proxyActive"`
 	DetectedPorts  []ports.DetectedPort `json:"detectedPorts"`
+	NetRxBytes     uint64               `json:"-"`
+	NetTxBytes     uint64               `json:"-"`
 }
 
 const vmProbeScript = `
@@ -46,6 +46,17 @@ echo "===GPU==="
 command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits || true
 echo "===PORTS==="
 ss -tlnp 2>/dev/null || true
+echo "===NET==="
+cat /proc/net/dev 2>/dev/null || true
+`
+
+const vmLatencyProbeScript = `
+echo "===LATENCY==="
+if command -v curl >/dev/null 2>&1; then
+  curl -sS -o /dev/null --max-time 5 -w '%{http_code} %{time_total}\n' https://colab.research.google.com 2>/dev/null || echo "000 0"
+else
+  echo "000 0"
+fi
 `
 
 var (
@@ -168,6 +179,41 @@ func ParseVMProbe(output string) (Snapshot, []ports.DetectedPort) {
 			Source:   "ss -tlnp",
 		})
 	}
+	// Network counters (sum all non-loopback interfaces in the Colab VM)
+	for _, line := range strings.Split(sections["NET"], "\n") {
+		idx := strings.Index(line, ":")
+		if idx < 0 {
+			continue
+		}
+		iface := strings.TrimSpace(line[:idx])
+		if iface == "" || iface == "lo" {
+			continue
+		}
+		fields := strings.Fields(line[idx+1:])
+		if len(fields) < 16 {
+			continue
+		}
+		rx, errRx := strconv.ParseUint(fields[0], 10, 64)
+		tx, errTx := strconv.ParseUint(fields[8], 10, 64)
+		if errRx == nil && errTx == nil {
+			snap.NetRxBytes += rx
+			snap.NetTxBytes += tx
+		}
+	}
+
+	// Latency probe from inside the Colab VM
+	if latLine := strings.TrimSpace(sections["LATENCY"]); latLine != "" {
+		fields := strings.Fields(latLine)
+		if len(fields) >= 2 && fields[0] != "000" {
+			if secs, err := strconv.ParseFloat(fields[1], 64); err == nil {
+				if secs > 0 {
+					snap.ColabOnline = true
+					snap.ColabLatencyMs = int64(secs * 1000)
+				}
+			}
+		}
+	}
+
 	snap.DetectedPorts = detected
 	return snap, detected
 }
@@ -176,12 +222,7 @@ func round1(v float64) float64 {
 	return float64(int(v*10+0.5)) / 10
 }
 
-type Collector struct {
-	store     *config.Store
-	runner    *colab.Runner
-	bus       *sshbus.Bus
-	portsMgr  *ports.Manager
-	mu        sync.Mutex
+type sessionNetState struct {
 	lastSent  uint64
 	lastRecv  uint64
 	lastAt    time.Time
@@ -190,55 +231,32 @@ type Collector struct {
 	latencyMs int64
 }
 
-func NewCollector(store *config.Store, runner *colab.Runner, bus *sshbus.Bus, portsMgr *ports.Manager) *Collector {
-	return &Collector{store: store, runner: runner, bus: bus, portsMgr: portsMgr}
+type Collector struct {
+	store    *config.Store
+	runner   *colab.Runner
+	bus      *sshbus.Bus
+	portsMgr *ports.Manager
+	mu       sync.Mutex
+	states   map[string]*sessionNetState
 }
 
-func (c *Collector) SampleLocalNet(ctx context.Context) (txKBps, rxKBps float64, online bool, latencyMs int64, proxyActive bool) {
-	settings, _ := c.store.LoadSettings()
-	proxyActive = config.HasActiveProxy(nil, settings.ProxyURL)
-
-	c.mu.Lock()
-	now := time.Now()
-	if counters, err := gnet.IOCounters(false); err == nil && len(counters) > 0 {
-		sent, recv := counters[0].BytesSent, counters[0].BytesRecv
-		if !c.lastAt.IsZero() {
-			dt := now.Sub(c.lastAt).Seconds()
-			if dt > 0.2 {
-				if sent >= c.lastSent {
-					txKBps = float64(sent-c.lastSent) / 1024.0 / dt
-				}
-				if recv >= c.lastRecv {
-					rxKBps = float64(recv-c.lastRecv) / 1024.0 / dt
-				}
-			}
-		}
-		c.lastSent, c.lastRecv, c.lastAt = sent, recv, now
+func NewCollector(store *config.Store, runner *colab.Runner, bus *sshbus.Bus, portsMgr *ports.Manager) *Collector {
+	return &Collector{
+		store:    store,
+		runner:   runner,
+		bus:      bus,
+		portsMgr: portsMgr,
+		states:   make(map[string]*sessionNetState),
 	}
-	needProbe := c.lastProbe.IsZero() || now.Sub(c.lastProbe) >= 10*time.Second
-	online, latencyMs = c.online, c.latencyMs
-	c.mu.Unlock()
+}
 
-	if needProbe {
-		client := config.BuildHTTPClient(settings.ProxyURL, 5*time.Second)
-		start := time.Now()
-		req, _ := http.NewRequestWithContext(ctx, http.MethodHead, "https://colab.research.google.com", nil)
-		resp, err := client.Do(req)
-		rtt := time.Since(start).Milliseconds()
-		if err == nil {
-			_ = resp.Body.Close()
-			online = true
-			latencyMs = rtt
-		} else {
-			online = false
-		}
-		c.mu.Lock()
-		c.lastProbe = now
-		c.online = online
-		c.latencyMs = latencyMs
-		c.mu.Unlock()
+func (c *Collector) sessionState(key string) *sessionNetState {
+	st, ok := c.states[key]
+	if !ok {
+		st = &sessionNetState{}
+		c.states[key] = st
 	}
-	return round1(txKBps), round1(rxKBps), online, latencyMs, proxyActive
+	return st
 }
 
 func (c *Collector) Snapshot(ctx context.Context, accountID, sessionName string) Snapshot {
@@ -249,12 +267,31 @@ func (c *Collector) Snapshot(ctx context.Context, accountID, sessionName string)
 			hasLocalSession = false
 		}
 	}
+	key := accountID + "\x00" + sessionName
+	settings, _ := c.store.LoadSettings()
+	proxyActive := config.HasActiveProxy(nil, settings.ProxyURL)
+
+	needProbe := false
+	cachedOnline := false
+	var cachedLatency int64
+	if accountID != "" && sessionName != "" {
+		c.mu.Lock()
+		st := c.sessionState(key)
+		needProbe = st.lastProbe.IsZero() || time.Since(st.lastProbe) >= 10*time.Second
+		cachedOnline, cachedLatency = st.online, st.latencyMs
+		c.mu.Unlock()
+	}
+
 	if hasLocalSession && accountID != "" && sessionName != "" && c.bus != nil {
-		pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		client, err := c.bus.GetClient(pctx, accountID, sessionName)
 		if err == nil {
 			if sess, err := client.NewSession(); err == nil {
-				out, err := sess.CombinedOutput(vmProbeScript)
+				script := vmProbeScript
+				if needProbe {
+					script += vmLatencyProbeScript
+				}
+				out, err := sess.CombinedOutput(script)
 				_ = sess.Close()
 				if err == nil {
 					parsed, det := ParseVMProbe(string(out))
@@ -262,17 +299,42 @@ func (c *Collector) Snapshot(ctx context.Context, accountID, sessionName string)
 					if c.portsMgr != nil {
 						c.portsMgr.UpdateDetected(accountID, sessionName, det)
 					}
+					now := time.Now()
+					c.mu.Lock()
+					st := c.sessionState(key)
+					if !st.lastAt.IsZero() {
+						dt := now.Sub(st.lastAt).Seconds()
+						if dt > 0.2 {
+							if parsed.NetTxBytes >= st.lastSent {
+								snap.ColabTxKBps = float64(parsed.NetTxBytes-st.lastSent) / 1024.0 / dt
+							}
+							if parsed.NetRxBytes >= st.lastRecv {
+								snap.ColabRxKBps = float64(parsed.NetRxBytes-st.lastRecv) / 1024.0 / dt
+							}
+						}
+					}
+					snap.ColabTxKBps = round1(snap.ColabTxKBps)
+					snap.ColabRxKBps = round1(snap.ColabRxKBps)
+					st.lastSent, st.lastRecv, st.lastAt = parsed.NetTxBytes, parsed.NetRxBytes, now
+					if needProbe {
+						st.lastProbe = now
+						st.online = parsed.ColabOnline
+						st.latencyMs = parsed.ColabLatencyMs
+					} else {
+						snap.ColabOnline = cachedOnline
+						snap.ColabLatencyMs = cachedLatency
+					}
+					c.mu.Unlock()
 				}
 			}
 		}
 		cancel()
 	}
-	tx, rx, online, rtt, proxy := c.SampleLocalNet(ctx)
-	snap.LocalTxKBps = tx
-	snap.LocalRxKBps = rx
-	snap.ColabOnline = online
-	snap.ColabLatencyMs = rtt
-	snap.ProxyActive = proxy
+	if !needProbe {
+		snap.ColabOnline = cachedOnline
+		snap.ColabLatencyMs = cachedLatency
+	}
+	snap.ProxyActive = proxyActive
 	if snap.DetectedPorts == nil {
 		snap.DetectedPorts = []ports.DetectedPort{}
 	}

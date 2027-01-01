@@ -85,8 +85,8 @@ export interface TelemetrySnapshot {
   gpuMemTotalMB: number;
   diskUsedGB: number;
   diskTotalGB: number;
-  localTxKBps: number;
-  localRxKBps: number;
+  colabTxKBps: number;
+  colabRxKBps: number;
   colabOnline: boolean;
   colabLatencyMs: number;
   proxyActive: boolean;

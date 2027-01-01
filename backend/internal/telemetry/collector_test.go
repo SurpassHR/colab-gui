@@ -18,8 +18,21 @@ LISTEN 0      128    0.0.0.0:22         0.0.0.0:*    users:(("sshd",pid=10,fd=3)
 LISTEN 0      128    0.0.0.0:7860       0.0.0.0:*    users:(("python3",pid=42,fd=5))
 LISTEN 0      128    127.0.0.1:6006     0.0.0.0:*    users:(("tensorboard",pid=55,fd=4))
 LISTEN 0      128    0.0.0.0:8080       0.0.0.0:*    users:(("jupyter-server",pid=9,fd=3))
+===NET===
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo:  999999      10    0    0    0     0          0         0   999999      10    0    0    0     0       0          0
+  eth0: 1500000    2000    0    0    0     0          0         0  2500000    1500    0    0    0     0       0          0
+===LATENCY===
+200 0.042
 `
 	snap, det := ParseVMProbe(raw)
+	if snap.NetRxBytes != 1500000 || snap.NetTxBytes != 2500000 {
+		t.Fatalf("expected non-loopback net counters, got rx=%d tx=%d", snap.NetRxBytes, snap.NetTxBytes)
+	}
+	if !snap.ColabOnline || snap.ColabLatencyMs != 42 {
+		t.Fatalf("expected latency 42ms online, got online=%v latency=%d", snap.ColabOnline, snap.ColabLatencyMs)
+	}
 	if !snap.GPUAvailable || snap.GPUName != "NVIDIA A100-SXM4-40GB" || snap.GPUUtilPercent != 72 || snap.GPUMemUsedMB != 26840 {
 		t.Fatalf("unexpected GPU metrics: %+v", snap)
 	}
