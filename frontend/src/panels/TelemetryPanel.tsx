@@ -1,38 +1,100 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ChevronRight,
-  Cpu,
   HardDrive,
   Server,
   ShieldCheck,
   Terminal,
   Wifi,
-  Zap,
 } from 'lucide-react';
 import { useDemo } from '../demo/mockStore';
 import { McpConfigModal } from '../modals/McpConfigModal';
+
+const MAX_HISTORY = 24;
+
+interface TelemetryHistory {
+  cpu: number[];
+  gpu: number[];
+  net: number[];
+  lastKey: string;
+}
+
+const sessionHistories = new Map<string, TelemetryHistory>();
+
+function pushSample(arr: number[], value: number): number[] {
+  const clamped = Number.isFinite(value) ? Math.max(0, value) : 0;
+  if (arr.length >= MAX_HISTORY) {
+    return [...arr.slice(arr.length - MAX_HISTORY + 1), clamped];
+  }
+  return [...arr, clamped];
+}
 
 function formatRate(kbps: number): string {
   if (kbps >= 1024) return `${(kbps / 1024).toFixed(1)} MB/s`;
   return `${Math.round(kbps)} KB/s`;
 }
 
-function MeterBar({ label, valueText, percent, color }: { label: string; valueText: string; percent: number; color: string }) {
+function formatShortGpuName(name: string): string {
+  return name.replace(/^NVIDIA\s+/i, '').replace(/^Tesla\s+/i, '');
+}
+
+function levelColor(percent: number, base: string): string {
+  if (percent >= 90) return '#f87171';
+  if (percent >= 78) return '#f59e0b';
+  return base;
+}
+
+function Sparkline({
+  values,
+  max,
+  color,
+  width = 112,
+  height = 18,
+}: {
+  values: number[];
+  max: number;
+  color: string;
+  width?: number;
+  height?: number;
+}) {
+  const safeMax = max > 0 ? max : 100;
+  if (values.length === 0) {
+    return <div style={{ height }} className="w-full" />;
+  }
+
+  const pts = values.length === 1 ? [values[0], values[0]] : values;
+  const step = width / Math.max(1, pts.length - 1);
+  const coords = pts.map((v, i) => {
+    const ratio = Math.min(1, Math.max(0, v / safeMax));
+    const x = (i * step).toFixed(1);
+    const y = (height - ratio * (height - 3) - 1.5).toFixed(1);
+    return `${x},${y}`;
+  });
+  const poly = coords.join(' ');
+  const area = `0,${height} ${poly} ${width},${height}`;
+
   return (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between gap-2 text-[11.5px]">
-        <span className="shrink-0 whitespace-nowrap text-text-secondary">{label}</span>
-        <span className="whitespace-nowrap font-mono tabular-nums text-text-primary">{valueText}</span>
-      </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
-        <div
-          className="h-full rounded-full transition-all duration-300"
-          style={{ width: `${Math.min(100, Math.max(0, percent))}%`, backgroundColor: color }}
-        />
-      </div>
-    </div>
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      className="block w-full overflow-visible"
+      style={{ height }}
+      aria-hidden="true"
+    >
+      <polygon points={area} fill={color} fillOpacity="0.16" />
+      <polyline
+        points={poly}
+        fill="none"
+        stroke={color}
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
   );
 }
 
@@ -40,239 +102,356 @@ export function TelemetryPanel() {
   const { telemetry, activeAccount, activeSession, settings } = useDemo();
   const [mcpConfigOpen, setMcpConfigOpen] = useState(false);
 
+  const sessionKey = activeAccount && activeSession
+    ? `${activeAccount.id}::${activeSession.name}`
+    : '__none__';
+
+  const [, setHistoryTick] = useState(0);
+  const sampleSignature = [
+    telemetry.cpuPercent,
+    telemetry.gpuMemUsedMB,
+    telemetry.colabTxKBps,
+    telemetry.colabRxKBps,
+    telemetry.colabLatencyMs,
+  ].join('|');
+
+  useEffect(() => {
+    if (sessionKey === '__none__') return;
+    const prev = sessionHistories.get(sessionKey) ?? { cpu: [], gpu: [], net: [], lastKey: '' };
+    if (prev.lastKey === sampleSignature && prev.cpu.length > 0) return;
+
+    const totalNet = telemetry.colabTxKBps + telemetry.colabRxKBps;
+    const gpuPct =
+      telemetry.gpuMemTotalMB > 0
+        ? (telemetry.gpuMemUsedMB / telemetry.gpuMemTotalMB) * 100
+        : telemetry.gpuUtilPercent;
+
+    sessionHistories.set(sessionKey, {
+      cpu: pushSample(prev.cpu, telemetry.cpuPercent),
+      gpu: pushSample(prev.gpu, gpuPct),
+      net: pushSample(prev.net, totalNet),
+      lastKey: sampleSignature,
+    });
+    setHistoryTick((n) => n + 1);
+  }, [sessionKey, sampleSignature, telemetry.cpuPercent, telemetry.gpuMemUsedMB, telemetry.gpuMemTotalMB, telemetry.gpuUtilPercent, telemetry.colabTxKBps, telemetry.colabRxKBps]);
+
+  const currentGpuPct =
+    telemetry.gpuMemTotalMB > 0
+      ? (telemetry.gpuMemUsedMB / telemetry.gpuMemTotalMB) * 100
+      : telemetry.gpuUtilPercent;
+  const currentNet = telemetry.colabTxKBps + telemetry.colabRxKBps;
+
+  const history = sessionHistories.get(sessionKey);
+  const cpuSeries = history?.cpu.length ? history.cpu : [telemetry.cpuPercent];
+  const gpuSeries = history?.gpu.length ? history.gpu : [currentGpuPct];
+  const netSeries = history?.net.length ? history.net : [currentNet];
+  const netPeak = Math.max(512, ...netSeries);
+
   const memPct = telemetry.memTotalGB > 0 ? (telemetry.memUsedGB / telemetry.memTotalGB) * 100 : 0;
   const diskPct = telemetry.diskTotalGB > 0 ? (telemetry.diskUsedGB / telemetry.diskTotalGB) * 100 : 0;
   const gpuMemPct = telemetry.gpuMemTotalMB > 0 ? (telemetry.gpuMemUsedMB / telemetry.gpuMemTotalMB) * 100 : 0;
 
-  const cuBalance = activeAccount?.usage.paidComputeUnitsBalance ?? 0;
   const cuRate = activeAccount?.usage.consumptionRateHourly ?? 0;
-  const estHours = cuRate > 0 ? (cuBalance / cuRate).toFixed(1) : null;
+  const accelMismatch =
+    Boolean(telemetry.requestedAccelerator) && telemetry.acceleratorMatch === false;
+  const accelLabel = telemetry.gpuAvailable
+    ? `${telemetry.gpuCount && telemetry.gpuCount > 1 ? `${telemetry.gpuCount}×` : ''}${formatShortGpuName(telemetry.gpuName)}`
+    : telemetry.tpuAvailable && telemetry.tpuName
+      ? telemetry.tpuName
+      : activeSession?.accelerator ?? 'CPU';
+
+  const latencyColorClass =
+    !telemetry.colabOnline || telemetry.colabLatencyMs >= 250
+      ? 'bg-danger-soft text-danger'
+      : telemetry.colabLatencyMs >= 120
+        ? 'bg-amber-soft text-amber-accent'
+        : 'bg-teal-soft text-teal-accent';
+
+  const mcp = telemetry.mcp;
+  const mcpRunning = Boolean(mcp?.enabled);
+  const mcpInitialized = Boolean(mcp?.initialized);
+  const mcpClients = mcp?.clients ?? [];
 
   return (
     <>
-    <div className="workbench-scroll @container h-full min-h-0 overflow-y-auto bg-panel p-3">
-      <div className="flex flex-col gap-3">
-        {/* VM Hardware */}
-        <section className="space-y-2.5 rounded-lg bg-raised/70 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-text-primary">
-              <Cpu className="h-3.5 w-3.5 text-amber-accent" />
-              远端 VM ({activeSession?.name ?? '—'})
-            </span>
-            <span className="truncate font-mono text-[10.5px] text-text-muted">
-              {telemetry.gpuAvailable ? telemetry.gpuName : activeSession?.accelerator ?? 'CPU'}
-            </span>
-          </div>
-
-          <MeterBar label="CPU" valueText={`${telemetry.cpuPercent}%`} percent={telemetry.cpuPercent} color="#60a5fa" />
-          <MeterBar
-            label="内存"
-            valueText={`${telemetry.memUsedGB} / ${telemetry.memTotalGB} GB`}
-            percent={memPct}
-            color="#38bdf8"
-          />
-          {telemetry.gpuAvailable ? (
-            <MeterBar
-              label={`GPU (${telemetry.gpuUtilPercent}%)`}
-              valueText={`${(telemetry.gpuMemUsedMB / 1024).toFixed(1)} / ${(telemetry.gpuMemTotalMB / 1024).toFixed(0)} GB`}
-              percent={gpuMemPct}
-              color="#2dd4bf"
+      <div className="workbench-scroll @container flex h-full min-h-0 flex-col overflow-y-auto bg-panel text-text-primary">
+        {/* Compact bound-session header */}
+        <div className="flex items-center justify-between gap-2 border-b border-[#252c38] bg-[#151920] px-2.5 py-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                telemetry.colabOnline ? 'bg-teal-accent' : 'bg-danger'
+              }`}
+              title={telemetry.colabOnline ? 'Colab 在线' : 'Colab 离线'}
             />
-          ) : (
-            <div className="flex items-center justify-between text-[11.5px]">
-              <span className="text-text-secondary">GPU</span>
-              <span className="font-mono text-text-muted">N/A (CPU / TPU)</span>
-            </div>
-          )}
-          <MeterBar
-            label="硬盘 (/content)"
-            valueText={`${telemetry.diskUsedGB} / ${telemetry.diskTotalGB} GB`}
-            percent={diskPct}
-            color="#f59e0b"
-          />
-        </section>
-
-        {/* Compute Units */}
-        <section className="flex flex-col justify-between gap-2 rounded-lg bg-raised/70 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-text-primary">
-              <Zap className="h-3.5 w-3.5 text-amber-accent" />
-              Compute Units 额度
-            </span>
-            <span className="truncate font-mono text-[10.5px] text-text-muted">{activeAccount?.email}</span>
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono text-2xl font-semibold tabular-nums text-amber-accent">
-              {cuBalance.toFixed(2)}
-            </span>
-            <span className="text-xs text-text-secondary">CU 剩余</span>
-          </div>
-          <div className="grid grid-cols-2 gap-2 pt-1.5 text-[11.5px]">
-            <div>
-              <div className="text-text-muted">消耗速率</div>
-              <div className="mt-0.5 font-mono font-medium tabular-nums text-text-primary">
-                {cuRate.toFixed(2)} CU/hr
-              </div>
-            </div>
-            <div>
-              <div className="text-text-muted">预估可用</div>
-              <div className="mt-0.5 font-mono font-medium tabular-nums text-teal-accent">
-                {estHours ? `~${estHours} 小时` : '空闲计费 0'}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Colab Network */}
-        <section className="flex flex-col justify-between gap-2 rounded-lg bg-raised/70 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-text-primary">
-              <Wifi className="h-3.5 w-3.5 text-teal-accent" />
-              Colab 网络
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-teal-soft px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums text-teal-accent">
-              {telemetry.colabLatencyMs} ms
+            <span className="truncate font-mono text-xs font-medium text-text-primary">
+              {activeSession?.name ?? '未选择会话'}
             </span>
           </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-md bg-canvas px-2.5 py-2">
-              <div className="inline-flex items-center gap-1 whitespace-nowrap text-[10.5px] text-text-muted">
-                <ArrowUp className="h-3 w-3 shrink-0 text-amber-accent" />
-                Colab 上行
-              </div>
-              <div className="mt-1 whitespace-nowrap font-mono text-sm font-medium tabular-nums text-text-primary">
-                {formatRate(telemetry.colabTxKBps)}
-              </div>
-            </div>
-            <div className="rounded-md bg-canvas px-2.5 py-2">
-              <div className="inline-flex items-center gap-1 whitespace-nowrap text-[10.5px] text-text-muted">
-                <ArrowDown className="h-3 w-3 shrink-0 text-teal-accent" />
-                Colab 下行
-              </div>
-              <div className="mt-1 whitespace-nowrap font-mono text-sm font-medium tabular-nums text-text-primary">
-                {formatRate(telemetry.colabRxKBps)}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 pt-1.5 text-[11px]">
-            <span className="inline-flex items-center gap-1 text-text-secondary">
-              <ShieldCheck className="h-3.5 w-3.5 text-teal-accent" />
-              {telemetry.proxyActive ? `代理已启用 (${settings.proxyUrl})` : '直连 Colab 服务'}
-            </span>
-            <span className="inline-flex items-center gap-1 text-text-muted">
-              <HardDrive className="h-3 w-3" />
-              {activeSession?.driveMounted ? 'Drive OK' : '未挂 Drive'}
-            </span>
-          </div>
-        </section>
-
-        {/* MCP Service */}
-        {(() => {
-          const mcp = telemetry.mcp;
-          const running = Boolean(mcp?.enabled);
-          const initialized = Boolean(mcp?.initialized);
-          const clients = mcp?.clients ?? [];
-          return (
-            <section
-              role="button"
-              tabIndex={0}
-              onClick={() => setMcpConfigOpen(true)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setMcpConfigOpen(true);
-                }
-              }}
-              title="点击查看不同 Agent 的 MCP 配置向导"
-              className="flex cursor-pointer flex-col gap-2 rounded-lg bg-raised/70 p-3 transition-colors hover:bg-hover/60 focus-visible:outline-2 focus-visible:outline-amber-accent"
+          {accelMismatch ? (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 rounded bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-danger"
+              title={`请求规格 ${telemetry.requestedAccelerator}，实际分配 ${activeSession?.accelerator ?? telemetry.gpuName}`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-medium text-text-primary">
-                  <Server className="h-3.5 w-3.5 text-amber-accent" />
-                  MCP 服务
+              <AlertTriangle className="h-2.5 w-2.5" />
+              {telemetry.requestedAccelerator}→{activeSession?.accelerator ?? '?'}
+            </span>
+          ) : (
+            <span className="truncate font-mono text-[10.5px] text-text-secondary" title={telemetry.gpuName || accelLabel}>
+              {accelLabel}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-2 p-2">
+          {/* 2x2 Sparkline & Meter HUD Grid */}
+          <div className="grid grid-cols-2 gap-1.5">
+            {/* CPU Tile */}
+            <div className="rounded-md bg-raised/75 px-2 py-1.5">
+              <div className="flex items-baseline justify-between gap-1 text-[11px]">
+                <span className="text-text-muted">CPU</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    telemetry.cpuPercent >= 90 ? 'text-danger' : 'text-text-primary'
+                  }`}
+                >
+                  {telemetry.cpuPercent}%
                 </span>
-                <span className="inline-flex items-center gap-1.5">
+              </div>
+              <div className="mt-1">
+                <Sparkline values={cpuSeries} max={100} color={levelColor(telemetry.cpuPercent, '#60a5fa')} />
+              </div>
+              <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-text-muted">
+                <span>{telemetry.pythonVersion ? `Py ${telemetry.pythonVersion}` : telemetry.colabOnline ? '在线' : '离线'}</span>
+                <span className="tabular-nums">{cpuSeries.length > 1 ? `${cpuSeries.length}p` : '采样'}</span>
+              </div>
+            </div>
+
+            {/* GPU / VRAM Tile */}
+            <div className="rounded-md bg-raised/75 px-2 py-1.5">
+              <div className="flex items-baseline justify-between gap-1 text-[11px]">
+                <span className="text-text-muted">{telemetry.gpuAvailable ? 'VRAM' : 'GPU'}</span>
+                {telemetry.gpuAvailable ? (
                   <span
-                    className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${
-                      running ? 'bg-teal-soft text-teal-accent' : 'bg-canvas text-text-muted'
+                    className={`font-mono font-semibold tabular-nums ${
+                      gpuMemPct >= 90 ? 'text-danger' : 'text-teal-accent'
                     }`}
                   >
-                    {running ? '运行中' : '未启用'}
+                    {(telemetry.gpuMemUsedMB / 1024).toFixed(1)}G
                   </span>
-                  <ChevronRight className="h-3.5 w-3.5 text-text-muted" />
+                ) : (
+                  <span className="font-mono text-[10.5px] text-text-muted">N/A</span>
+                )}
+              </div>
+              <div className="mt-1">
+                {telemetry.gpuAvailable ? (
+                  <Sparkline values={gpuSeries} max={100} color={levelColor(gpuMemPct, '#2dd4bf')} />
+                ) : (
+                  <div className="flex h-[18px] items-center font-mono text-[10px] text-text-muted">
+                    {telemetry.tpuAvailable ? telemetry.tpuName || 'TPU' : 'CPU / TPU'}
+                  </div>
+                )}
+              </div>
+              <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-text-muted tabular-nums">
+                <span>{telemetry.gpuAvailable ? `核 ${telemetry.gpuUtilPercent}%` : '—'}</span>
+                <span>
+                  {telemetry.gpuAvailable ? `/${(telemetry.gpuMemTotalMB / 1024).toFixed(0)}G` : ''}
                 </span>
               </div>
+            </div>
 
-              <div
-                className="truncate rounded-md bg-canvas px-2.5 py-1.5 font-mono text-[10.5px] text-text-secondary"
-                title={mcp?.endpoint ?? '/mcp'}
+            {/* RAM Tile */}
+            <div className="rounded-md bg-raised/75 px-2 py-1.5">
+              <div className="flex items-baseline justify-between gap-1 text-[11px]">
+                <span className="text-text-muted">内存</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    memPct >= 90 ? 'text-danger' : 'text-text-primary'
+                  }`}
+                >
+                  {memPct.toFixed(0)}%
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-canvas">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, memPct))}%`,
+                    backgroundColor: levelColor(memPct, '#38bdf8'),
+                  }}
+                />
+              </div>
+              <div className="mt-1 font-mono text-[10px] tabular-nums text-text-muted">
+                {telemetry.memUsedGB} / {telemetry.memTotalGB} GB
+              </div>
+            </div>
+
+            {/* Disk Tile */}
+            <div className="rounded-md bg-raised/75 px-2 py-1.5">
+              <div className="flex items-baseline justify-between gap-1 text-[11px]">
+                <span className="text-text-muted">硬盘</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    diskPct >= 90 ? 'text-danger' : 'text-text-primary'
+                  }`}
+                >
+                  {diskPct.toFixed(0)}%
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-canvas">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, diskPct))}%`,
+                    backgroundColor: levelColor(diskPct, '#f59e0b'),
+                  }}
+                />
+              </div>
+              <div className="mt-1 font-mono text-[10px] tabular-nums text-text-muted">
+                {telemetry.diskUsedGB} / {telemetry.diskTotalGB} GB
+              </div>
+            </div>
+          </div>
+
+          {/* Runtime metadata pills (hidden types.ts fields surfaced) */}
+          <div className="flex flex-wrap items-center gap-1 text-[10px]">
+            {telemetry.cudaVersion && (
+              <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-text-secondary">
+                CUDA {telemetry.cudaVersion}
+              </span>
+            )}
+            {telemetry.hostname && (
+              <span className="max-w-[110px] truncate rounded bg-canvas px-1.5 py-0.5 font-mono text-text-secondary" title={telemetry.hostname}>
+                {telemetry.hostname}
+              </span>
+            )}
+            <span
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium ${
+                activeSession?.driveMounted
+                  ? 'bg-teal-soft text-teal-accent'
+                  : 'bg-canvas text-text-muted'
+              }`}
+              title={activeSession?.mountPath}
+            >
+              <HardDrive className="h-2.5 w-2.5" />
+              {activeSession?.driveMounted ? 'Drive OK' : '未挂 Drive'}
+            </span>
+            {activeAccount && (
+              <span
+                className="ml-auto rounded bg-canvas px-1.5 py-0.5 font-mono tabular-nums text-amber-accent"
+                title={`${activeAccount.email} · 余额 ${activeAccount.usage.paidComputeUnitsBalance.toFixed(2)} CU`}
               >
-                {mcp?.endpoint ?? '/mcp'}
-              </div>
+                {cuRate.toFixed(2)} CU/h
+              </span>
+            )}
+          </div>
 
-              <div className="grid grid-cols-2 gap-2 text-[11px]">
-                <div className="rounded-md bg-canvas px-2.5 py-1.5">
-                  <div className="text-text-muted">工具数量</div>
-                  <div className="mt-0.5 font-mono font-medium tabular-nums text-text-primary">
-                    {mcp?.toolCount ?? 0}
-                  </div>
-                </div>
-                <div className="rounded-md bg-canvas px-2.5 py-1.5">
-                  <div className="text-text-muted">请求计数</div>
-                  <div className="mt-0.5 font-mono font-medium tabular-nums text-text-primary">
-                    {mcp?.requestCount ?? 0}
-                  </div>
-                </div>
-                <div className="rounded-md bg-canvas px-2.5 py-1.5">
-                  <div className="text-text-muted">已初始化客户端</div>
-                  <div className="mt-0.5 font-mono font-medium tabular-nums text-text-primary">
-                    {clients.length}
-                    {initialized && clients.length === 0 ? ' (匿名)' : ''}
-                  </div>
-                </div>
-                <div className="rounded-md bg-canvas px-2.5 py-1.5">
-                  <div className="text-text-muted">最近请求</div>
-                  <div className="mt-0.5 truncate font-mono font-medium text-text-primary">
-                    {mcp?.lastMethod ?? '—'}
-                  </div>
-                </div>
-              </div>
-
-              {clients.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {clients.map((c) => (
-                    <span
-                      key={`${c.name}@${c.version}`}
-                      className="inline-flex items-center gap-1 rounded bg-canvas px-1.5 py-0.5 font-mono text-[10.5px] text-text-secondary"
-                    >
-                      <Terminal className="h-2.5 w-2.5 text-teal-accent" />
-                      {c.name}
-                      {c.version ? ` ${c.version}` : ''}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-[11px] text-text-muted">尚无 MCP 客户端连接</div>
-              )}
-
-              <div className="flex items-center justify-between gap-2 pt-1 text-[10.5px] text-text-muted">
-                <span className="truncate" title={mcp?.discoveryFile}>
-                  {mcp?.discoveryReady ? '发现文件已写入' : '发现文件未写入'}
+          {/* Network Pulse Bar */}
+          <section className="flex items-center justify-between gap-2 rounded-md bg-raised/75 px-2.5 py-2">
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2 font-mono text-xs font-medium tabular-nums">
+                <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-amber-accent">
+                  <ArrowUp className="h-3 w-3 shrink-0" />
+                  {formatRate(telemetry.colabTxKBps)}
                 </span>
-                <span className="shrink-0 text-amber-accent">配置向导 ›</span>
+                <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-teal-accent">
+                  <ArrowDown className="h-3 w-3 shrink-0" />
+                  {formatRate(telemetry.colabRxKBps)}
+                </span>
               </div>
-            </section>
-          );
-        })()}
+              <div className="flex items-center gap-1 text-[10.5px] text-text-muted">
+                {telemetry.proxyActive ? (
+                  <ShieldCheck className="h-3 w-3 shrink-0 text-teal-accent" />
+                ) : (
+                  <Wifi className="h-3 w-3 shrink-0 text-text-muted" />
+                )}
+                <span className="truncate" title={telemetry.proxyActive ? settings.proxyUrl : '直连 Colab 服务'}>
+                  {telemetry.proxyActive ? `代理 ${settings.proxyUrl}` : '直连 Colab 服务'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex w-[86px] shrink-0 flex-col items-end gap-1">
+              <Sparkline values={netSeries} max={netPeak} color="#2dd4bf" width={86} height={16} />
+              <span
+                className={`inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums ${latencyColorClass}`}
+              >
+                {telemetry.colabLatencyMs} ms
+              </span>
+            </div>
+          </section>
+
+          {/* Compact MCP Status Strip */}
+          <section
+            role="button"
+            tabIndex={0}
+            onClick={() => setMcpConfigOpen(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setMcpConfigOpen(true);
+              }
+            }}
+            title={mcp?.discoveryFile ? `点击打开 MCP 配置向导 · ${mcp.discoveryFile}` : '点击查看不同 Agent 的 MCP 配置向导'}
+            className="flex cursor-pointer flex-col gap-1.5 rounded-md bg-raised/75 px-2.5 py-2 transition-colors hover:bg-hover/65 focus-visible:outline-2 focus-visible:outline-amber-accent"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Server className="h-3.5 w-3.5 shrink-0 text-amber-accent" />
+                <span className="shrink-0 whitespace-nowrap text-xs font-medium text-text-primary">
+                  MCP 服务
+                </span>
+                <span
+                  className={`inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                    mcpRunning ? 'bg-teal-soft text-teal-accent' : 'bg-canvas text-text-muted'
+                  }`}
+                >
+                  {mcpRunning ? '运行中' : '未启用'}
+                </span>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] text-amber-accent">
+                配置
+                <ChevronRight className="h-3 w-3" />
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-text-secondary tabular-nums">
+              <span className="truncate">
+                {mcp?.toolCount ?? 0}T · {mcp?.requestCount ?? 0}R · {mcpClients.length}
+                {mcpInitialized && mcpClients.length === 0 ? ' (匿名)' : ''}C
+              </span>
+              <span className="truncate text-text-muted" title={mcp?.lastMethod}>
+                {mcp?.lastMethod ?? '—'}
+              </span>
+            </div>
+
+            {mcpClients.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                {mcpClients.map((c) => (
+                  <span
+                    key={`${c.name}@${c.version}`}
+                    className="inline-flex items-center gap-1 rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-text-secondary"
+                  >
+                    <Terminal className="h-2.5 w-2.5 text-teal-accent" />
+                    {c.name}
+                    {c.version ? ` ${c.version}` : ''}
+                  </span>
+                ))}
+                {!mcp?.discoveryReady && (
+                  <span className="rounded bg-amber-soft px-1.5 py-0.5 text-[10px] text-amber-accent">
+                    发现文件未写入
+                  </span>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
       </div>
-    </div>
-    <McpConfigModal
-      open={mcpConfigOpen}
-      onClose={() => setMcpConfigOpen(false)}
-      mcp={telemetry.mcp}
-    />
+      <McpConfigModal
+        open={mcpConfigOpen}
+        onClose={() => setMcpConfigOpen(false)}
+        mcp={telemetry.mcp}
+      />
     </>
   );
 }

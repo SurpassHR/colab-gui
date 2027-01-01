@@ -1,7 +1,9 @@
-import { beforeAll, describe, expect, test } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { DemoProvider } from '../demo/mockStore';
 import { TelemetryPanel } from './TelemetryPanel';
+
+afterEach(cleanup);
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () {
@@ -36,5 +38,20 @@ describe('TelemetryPanel MCP config wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'HTTP 直连' }));
     expect(screen.getByText('Streamable HTTP 配置')).toBeTruthy();
     expect(screen.getByText('读取当前 token（从发现文件）')).toBeTruthy();
+  });
+
+  test('renders compact HUD telemetry grid and network pulse bar', () => {
+    render(
+      <DemoProvider>
+        <TelemetryPanel />
+      </DemoProvider>,
+    );
+
+    expect(screen.getByText('CPU')).toBeTruthy();
+    expect(screen.getByText('内存')).toBeTruthy();
+    expect(screen.getByText('硬盘')).toBeTruthy();
+    expect(screen.getByText('Drive OK')).toBeTruthy();
+    expect(screen.getByText(/CU\/h/)).toBeTruthy();
+    expect(screen.getByText(/ms$/)).toBeTruthy();
   });
 });
