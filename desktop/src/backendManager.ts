@@ -34,9 +34,10 @@ export function startLocalBackend(): Promise<BackendHandle> {
   return new Promise((resolve, reject) => {
     const child: ChildProcess = spawn(
       binary,
-      ['--host', '127.0.0.1', '--port', '0', '--token', token],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
+      ['--host', '127.0.0.1', '--port', '0', '--token', token, '--watch-stdin'],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
     );
+    child.stdin?.on('error', () => {});
 
     let settled = false;
     const rl = readline.createInterface({ input: child.stdout! });

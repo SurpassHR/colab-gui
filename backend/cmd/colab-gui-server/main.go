@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -24,6 +26,7 @@ func main() {
 	token := flag.String("token", "", "auth token required for /api/* and /mcp")
 	configDir := flag.String("config-dir", "", "config directory override")
 	mcpStdio := flag.Bool("mcp-stdio", false, "run as an MCP stdio bridge to a running colab-gui backend")
+	watchStdin := flag.Bool("watch-stdin", false, "shut down when stdin closes (used when spawned by the desktop app)")
 	flag.Parse()
 
 	store, err := config.NewStore(*configDir)
@@ -85,15 +88,28 @@ func main() {
 		defer removeDiscoveryIfOwned(store.DiscoveryPath(), os.Getpid())
 	}
 
+	var shutdownOnce sync.Once
+	shutdown := func() {
+		shutdownOnce.Do(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = httpSrv.Shutdown(ctx)
+			srv.Shutdown()
+		})
+	}
+
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sigCh
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(ctx)
-		srv.Shutdown()
+		shutdown()
 	}()
+	if *watchStdin {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			shutdown()
+		}()
+	}
 
 	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
