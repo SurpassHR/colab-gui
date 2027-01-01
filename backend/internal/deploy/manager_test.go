@@ -236,12 +236,12 @@ func (m *fakeMounts) StartMount(ctx context.Context, accountID, sessionName, mou
 }
 
 type fakePorts struct {
-	mu         sync.Mutex
-	forwards   map[string]ports.ForwardRule
-	forwardErr map[int]error
-	reqs       []ports.ForwardReq
+	mu          sync.Mutex
+	forwards    map[string]ports.ForwardRule
+	forwardErr  map[int]error
+	reqs        []ports.ForwardReq
 	unforwarded []string
-	nextID     int
+	nextID      int
 }
 
 func newFakePorts() *fakePorts {
@@ -491,6 +491,64 @@ func TestManagerFullServiceLifecycleWithSnapshotRestoreAndPorts(t *testing.T) {
 	}
 	if !sawEvent {
 		t.Fatalf("expected SSE deployment_updated running event, got %+v", events.snapshot())
+	}
+}
+
+func TestManagerRestoresPersistedDeploymentAndAllowsSnapshot(t *testing.T) {
+	tpl := baseServiceTemplate("svc-persist")
+	store := newTestStore(t, tpl)
+	stateFile := filepath.Join(t.TempDir(), "deployments.json")
+	events := &eventCollector{}
+	portMgr := newFakePorts()
+	mounts := &fakeMounts{}
+	serviceBlock := make(chan struct{})
+	defer close(serviceBlock)
+
+	sshFake := newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
+		switch {
+		case strings.Contains(cmd, "torch.version.cuda"):
+			return cmdResult{stdout: "py311-cu124\n"}
+		case strings.Contains(cmd, "if [ -s ") && strings.Contains(cmd, ".tar.zst"):
+			return cmdResult{stdout: "none\n"}
+		case strings.Contains(cmd, "INSTALLING_STEP"):
+			return cmdResult{stdout: "installed\n"}
+		case strings.Contains(cmd, "tar -C /"):
+			return cmdResult{stdout: "__COLAB_SNAPSHOT_PATH__=/content/drive/MyDrive/apps/svc-persist/snapshots/env-py311-cu124.tar.zst\n"}
+		case strings.Contains(cmd, "curl -fsS"):
+			return cmdResult{exitCode: 0}
+		case strings.Contains(cmd, "STARTING_STEP"):
+			return cmdResult{stdout: "ready\n", blockCh: serviceBlock}
+		default:
+			return cmdResult{}
+		}
+	})
+
+	mgr := deploy.NewManager(store, sshFake, mounts, portMgr, events.publish)
+	mgr.SetStateFile(stateFile)
+	mounts.onStart = func(jobID, accountID, sessionName, mountPath string) {
+		mgr.HandleDriveEvent("drive_mounted", map[string]string{"mountJobId": jobID})
+	}
+	dep, err := mgr.Start(context.Background(), "acc1", "sess1", deploy.DeployReq{TemplateID: tpl.ID})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitForStatus(t, mgr, dep.DeployID, "running")
+
+	restarted := deploy.NewManager(store, sshFake, mounts, portMgr, func(string, any) {})
+	restarted.SetStateFile(stateFile)
+	restarted.LoadState()
+	restored, ok := restarted.Get(dep.DeployID)
+	if !ok {
+		t.Fatalf("expected deployment %s restored from state file", dep.DeployID)
+	}
+	if !restored.Restored || restored.Status != "stopped" {
+		t.Fatalf("unexpected restored deployment: %+v", restored)
+	}
+	if _, err := restarted.SaveSnapshot(context.Background(), dep.DeployID); err != nil {
+		t.Fatalf("SaveSnapshot on restored deployment failed: %v", err)
+	}
+	if err := mgr.Cancel(context.Background(), dep.DeployID); err != nil {
+		t.Fatalf("Cancel: %v", err)
 	}
 }
 

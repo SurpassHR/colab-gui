@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,13 @@ type Server struct {
 	mcpURL       string
 	mcpMu        sync.Mutex
 	mcpStats     mcpStatsState
+	disconnectMu sync.Mutex
+	disconnect   map[string]*pendingDisconnect
+}
+
+type pendingDisconnect struct {
+	epoch int
+	timer *time.Timer
 }
 
 func New(opts Options) *Server {
@@ -77,14 +85,8 @@ func New(opts Options) *Server {
 	deploys = deploy.NewManager(tplStore, bus, mounts, portsMgr, func(evtType string, data any) {
 		hub.Publish(Event{Type: evtType, Data: data})
 	})
-	bus.OnDisconnect(func(accountID, sessionName string) {
-		deploys.HandleSessionDisconnect(accountID, sessionName)
-		portsMgr.CleanupSession(accountID, sessionName)
-		hub.Publish(Event{Type: "ssh_disconnected", Data: map[string]string{
-			"accountId":   accountID,
-			"sessionName": sessionName,
-		}})
-	})
+	deploys.SetStateFile(filepath.Join(opts.Store.RootDir(), "deployments.json"))
+	deploys.LoadState()
 	filesSvc := files.NewService(opts.Store, runner, bus)
 	mounts.SetVerifier(func(ctx context.Context, accountID, sessionName, mountPath string) error {
 		target := strings.TrimRight(mountPath, "/")
@@ -116,6 +118,9 @@ func New(opts Options) *Server {
 		telemetry:    telCol,
 		mcpURL:       opts.MCPURL,
 	}
+	bus.OnDisconnect(func(accountID, sessionName string) {
+		s.scheduleDisconnect(accountID, sessionName)
+	})
 	s.handler = WithTokenAuth(opts.Token, s.routes())
 	return s
 }
@@ -123,7 +128,79 @@ func New(opts Options) *Server {
 func (s *Server) Handler() http.Handler { return s.handler }
 
 func (s *Server) Shutdown() {
+	s.disconnectMu.Lock()
+	for key, pd := range s.disconnect {
+		if pd.timer != nil {
+			pd.timer.Stop()
+		}
+		delete(s.disconnect, key)
+	}
+	s.disconnectMu.Unlock()
 	s.sshBus.CloseAll()
+}
+
+const sshDisconnectGrace = 2 * time.Second
+
+func (s *Server) scheduleDisconnect(accountID, sessionName string) {
+	key := accountID + "::" + sessionName
+	s.disconnectMu.Lock()
+	if s.disconnect == nil {
+		s.disconnect = make(map[string]*pendingDisconnect)
+	}
+	epoch := 1
+	if prev := s.disconnect[key]; prev != nil {
+		if prev.timer != nil {
+			prev.timer.Stop()
+		}
+		epoch = prev.epoch + 1
+	}
+	pd := &pendingDisconnect{epoch: epoch}
+	pd.timer = time.AfterFunc(sshDisconnectGrace, func() {
+		s.resolveDisconnect(accountID, sessionName, epoch)
+	})
+	s.disconnect[key] = pd
+	s.disconnectMu.Unlock()
+	s.hub.Publish(Event{Type: "ssh_reconnecting", Data: map[string]string{
+		"accountId":   accountID,
+		"sessionName": sessionName,
+	}})
+}
+
+func (s *Server) resolveDisconnect(accountID, sessionName string, epoch int) {
+	key := accountID + "::" + sessionName
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	cl, err := s.sshBus.GetClient(ctx, accountID, sessionName)
+	cancel()
+	if err == nil && cl != nil {
+		select {
+		case <-cl.Done():
+			err = errors.New("ssh reconnect client is closed")
+		default:
+		}
+	}
+
+	s.disconnectMu.Lock()
+	pd := s.disconnect[key]
+	if pd == nil || pd.epoch != epoch {
+		s.disconnectMu.Unlock()
+		return
+	}
+	delete(s.disconnect, key)
+	s.disconnectMu.Unlock()
+
+	if err == nil {
+		s.hub.Publish(Event{Type: "ssh_reconnected", Data: map[string]string{
+			"accountId":   accountID,
+			"sessionName": sessionName,
+		}})
+		return
+	}
+	s.deploys.HandleSessionDisconnect(accountID, sessionName)
+	s.ports.CleanupSession(accountID, sessionName)
+	s.hub.Publish(Event{Type: "ssh_disconnected", Data: map[string]string{
+		"accountId":   accountID,
+		"sessionName": sessionName,
+	}})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -66,6 +66,7 @@ type Deployment struct {
 	Warnings            []string        `json:"warnings,omitempty"`
 	PortErrors          []PortError     `json:"portErrors,omitempty"`
 	SnapshotEnabled     bool            `json:"snapshotEnabled"`
+	Restored            bool            `json:"restored,omitempty"`
 	SnapshotUsed        bool            `json:"snapshotUsed,omitempty"`
 	SnapshotFingerprint string          `json:"snapshotFingerprint,omitempty"`
 	SnapshotPath        string          `json:"snapshotPath,omitempty"`

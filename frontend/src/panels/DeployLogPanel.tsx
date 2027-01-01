@@ -91,7 +91,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
   const getMockDeployLogsRef = useRef(getMockDeployLogs);
   getMockDeployLogsRef.current = getMockDeployLogs;
 
-  const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'disconnected'>('connecting');
+  const [wsStatus, setWsStatus] = useState<'connecting' | 'connected' | 'reconnecting' | 'disconnected'>('connecting');
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [savingSnapshot, setSavingSnapshot] = useState(false);
   const [canceling, setCanceling] = useState(false);
@@ -104,10 +104,25 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
     () => deployments.find((d) => d.deployId === deployId),
     [deployments, deployId],
   );
+  const deploymentRef = useRef<DeploymentInfo | undefined>(undefined);
+  deploymentRef.current = deployment;
   const template = useMemo(
     () => (deployment ? templates.find((t) => t.id === deployment.templateId) : undefined),
     [templates, deployment],
   );
+  const newerSessionDeployment = useMemo(() => {
+    if (!deployment) return undefined;
+    const others = deployments.filter(
+      (d) =>
+        d.deployId !== deployment.deployId &&
+        d.accountId === deployment.accountId &&
+        d.sessionName === deployment.sessionName &&
+        d.updatedAt >= deployment.updatedAt,
+    );
+    if (others.length === 0) return undefined;
+    return others.reduce((latest, cur) => (cur.updatedAt >= latest.updatedAt ? cur : latest));
+  }, [deployments, deployment]);
+
   const requiredSecretParams = useMemo(
     () => (template?.params ?? []).filter((p) => p.type === 'secret' && p.required),
     [template],
@@ -181,35 +196,80 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
     if (isLiveMode && apiClient) {
       setWsStatus('connecting');
       const wsUrl = apiClient.buildWsUrl(`/api/ws/deployments/${encodeURIComponent(deployId)}`);
-      const ws = new WebSocket(wsUrl);
-      ws.binaryType = 'arraybuffer';
+      let ws: WebSocket | null = null;
+      let reconnectTimer: number | null = null;
+      let reconnectAttempt = 0;
+      let errorNotified = false;
 
-      ws.onopen = () => {
-        if (!disposed) setWsStatus('connected');
-        safeFit();
-      };
-      ws.onmessage = (evt) => {
-        if (evt.data instanceof ArrayBuffer) {
-          term.write(new Uint8Array(evt.data));
-        } else if (typeof evt.data === 'string') {
-          term.write(evt.data);
+      const clearTerminalForReplay = () => {
+        const maybeResettable = term as unknown as { reset?: () => void; clear?: () => void };
+        if (typeof maybeResettable.reset === 'function') {
+          maybeResettable.reset();
+        } else if (typeof maybeResettable.clear === 'function') {
+          maybeResettable.clear();
         }
       };
-      ws.onerror = () => {
-        if (!disposed) {
-          term.writeln('\x1b[31m[colab-gui] 部署日志 WebSocket 连接出错\x1b[0m');
-        }
+
+      const connect = () => {
+        if (disposed) return;
+        const socket = new WebSocket(wsUrl);
+        ws = socket;
+        socket.binaryType = 'arraybuffer';
+
+        socket.onopen = () => {
+          if (disposed || ws !== socket) return;
+          reconnectAttempt = 0;
+          errorNotified = false;
+          setWsStatus('connected');
+          safeFit();
+        };
+        socket.onmessage = (evt) => {
+          if (disposed || ws !== socket) return;
+          if (evt.data instanceof ArrayBuffer) {
+            term.write(new Uint8Array(evt.data));
+          } else if (typeof evt.data === 'string') {
+            term.write(evt.data);
+          }
+        };
+        socket.onerror = () => {
+          if (!disposed && !errorNotified) {
+            errorNotified = true;
+            term.writeln('\x1b[31m[colab-gui] 部署日志 WebSocket 连接出错，正在自动重试…\x1b[0m');
+          }
+        };
+        socket.onclose = () => {
+          if (disposed || ws !== socket) return;
+          const current = deploymentRef.current;
+          if (current && isTerminalDeploymentStatus(current.status)) {
+            setWsStatus('disconnected');
+            return;
+          }
+          setWsStatus('reconnecting');
+          const delay = Math.min(1000 * 2 ** Math.min(reconnectAttempt, 4), 15000);
+          reconnectAttempt += 1;
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            if (disposed) return;
+            const latest = deploymentRef.current;
+            if (latest && isTerminalDeploymentStatus(latest.status)) {
+              setWsStatus('disconnected');
+              return;
+            }
+            clearTerminalForReplay();
+            connect();
+          }, delay);
+        };
       };
-      ws.onclose = () => {
-        if (!disposed) setWsStatus('disconnected');
-      };
+
+      connect();
 
       return () => {
         disposed = true;
         window.cancelAnimationFrame(rafId);
         observer.disconnect();
+        if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
         // Close WS ONLY — never cancel the backend deployment on unmount/tab close
-        ws.close();
+        ws?.close();
         term.dispose();
         termRef.current = null;
       };
@@ -261,7 +321,11 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
   const statusLabel = DEPLOY_STATUS_LABELS[displayStatus] ?? displayStatus;
   const badgeClasses = getStatusBadgeClasses(displayStatus);
   const snapshotDisabled =
-    savingSnapshot || deployment.status !== 'running' || deployment.phase !== 'running';
+    savingSnapshot ||
+    deployment.status === 'saving_snapshot' ||
+    deployment.phase === 'saving_snapshot' ||
+    (!deployment.restored &&
+      (deployment.status !== 'running' || deployment.phase !== 'running'));
   const warnings = deployment.warnings ?? [];
   const portErrors = deployment.portErrors ?? [];
   const hasWarnings = warnings.length > 0 || portErrors.length > 0;
@@ -375,9 +439,18 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
           <span className="truncate font-mono text-text-primary">
             {deployment.templateName} · {deployment.sessionName}
           </span>
+          {deployment.restored && (
+            <span className="shrink-0 rounded bg-canvas px-1.5 py-0.5 text-[10px] text-text-muted">
+              重启恢复记录
+            </span>
+          )}
           {isLiveMode && wsStatus !== 'connected' && (
             <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] text-text-muted">
-              {wsStatus === 'connecting' ? '日志连接中…' : '日志已断开'}
+              {wsStatus === 'connecting'
+                ? '日志连接中…'
+                : wsStatus === 'reconnecting'
+                  ? '日志连接断开，正在自动重连…'
+                  : '日志已断开'}
             </span>
           )}
         </div>
@@ -436,6 +509,22 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
           )}
         </div>
       </div>
+
+      {/* Newer deployment notice */}
+      {newerSessionDeployment && onRedeployed && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 bg-amber-soft/40 px-3 py-1 text-[11px] text-amber-accent">
+          <span>
+            该会话有更新的部署（{newerSessionDeployment.deployId} · {newerSessionDeployment.phase}）
+          </span>
+          <button
+            type="button"
+            onClick={() => onRedeployed(newerSessionDeployment)}
+            className="rounded bg-canvas px-2 py-0.5 text-text-primary hover:bg-hover"
+          >
+            查看最新部署
+          </button>
+        </div>
+      )}
 
       {/* Forwarded Ports Bar */}
       {deployment.forwardedPorts.length > 0 && (

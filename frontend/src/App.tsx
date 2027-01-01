@@ -175,6 +175,15 @@ function Workbench() {
       sessionName: string,
       liveIds?: Set<string>,
     ) => {
+      const existingByTerm = api.panels.find(
+        (p) =>
+          p.view.contentComponent === 'terminal' &&
+          (p.params as { terminalId?: string } | undefined)?.terminalId === termId,
+      );
+      if (existingByTerm) {
+        existingByTerm.api.setActive();
+        return;
+      }
       const panelId = `panel-${termId}`;
       const existing = api.getPanel(panelId);
       if (existing) {
@@ -368,13 +377,26 @@ function Workbench() {
     const api = apiRef.current;
     const panel = api?.getPanel(PANEL_META.terminal.id);
     if (!panel || !activeAccount || !activeSession) return;
-    const panelParams = panel.params as { terminalId?: string } | undefined;
+    const panelParams = panel.params as
+      | { terminalId?: string; accountId?: string; sessionName?: string }
+      | undefined;
     if (settings.showWelcomePage && !panelParams?.terminalId) return;
+    const boundTerm = panelParams?.terminalId
+      ? terminals.find((t) => t.id === panelParams.terminalId)
+      : undefined;
+    if (
+      boundTerm &&
+      boundTerm.accountId === activeAccount.id &&
+      boundTerm.sessionName === activeSession.name
+    ) {
+      return;
+    }
     const term = [...terminals]
       .reverse()
       .find((t) => t.accountId === activeAccount.id && t.sessionName === activeSession.name);
+    if (!term) return;
     panel.api.updateParameters({
-      terminalId: term?.id ?? '',
+      terminalId: term.id,
       accountId: activeAccount.id,
       sessionName: activeSession.name,
     });

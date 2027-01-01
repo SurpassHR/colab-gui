@@ -305,6 +305,7 @@ export interface DeploymentInfo {
   warnings?: string[];
   portErrors?: DeploymentPortError[];
   snapshotEnabled: boolean;
+  restored?: boolean;
   snapshotUsed?: boolean;
   snapshotFingerprint?: string;
   snapshotPath?: string;

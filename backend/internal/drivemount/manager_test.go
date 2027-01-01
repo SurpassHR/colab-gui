@@ -99,6 +99,82 @@ func TestSuppressBrowserEnv(t *testing.T) {
 	}
 }
 
+func TestDriveMountRetriesTransientConnectionLoss(t *testing.T) {
+	store, err := config.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.SaveAccount(config.Account{ID: "acc-1", Email: "alice@example.com"})
+
+	stateFile := filepath.Join(t.TempDir(), "attempt")
+	fakeColab := filepath.Join(t.TempDir(), "colab")
+	script := `#!/bin/sh
+if [ ! -f ` + stateFile + ` ]; then
+  touch ` + stateFile + `
+  echo "RuntimeError: Connection was lost."
+  exit 1
+fi
+echo "Mounted at /content/drive"
+`
+	if err := os.WriteFile(fakeColab, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.SaveSettings(config.Settings{ColabBinaryPath: fakeColab})
+
+	events := make(chan Event, 64)
+	mgr := NewManager(colab.NewRunner(store), store, func(e Event) { events <- e })
+
+	if _, err := mgr.StartMount(context.Background(), "acc-1", "s1", "/content/drive"); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case e := <-events:
+			if e.Type == "drive_mount_failed" {
+				t.Fatalf("unexpected failure before retry: %+v", e.Data)
+			}
+			if e.Type == "drive_mounted" {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for drive_mounted after transient retry")
+		}
+	}
+}
+
+func TestDriveMountDebouncesDuplicateRequests(t *testing.T) {
+	store, err := config.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.SaveAccount(config.Account{ID: "acc-1", Email: "alice@example.com"})
+
+	fakeColab := filepath.Join(t.TempDir(), "colab")
+	script := `#!/bin/sh
+sleep 5
+`
+	if err := os.WriteFile(fakeColab, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.SaveSettings(config.Settings{ColabBinaryPath: fakeColab})
+
+	mgr := NewManager(colab.NewRunner(store), store, func(Event) {})
+	first, err := mgr.StartMount(context.Background(), "acc-1", "s1", "/content/drive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := mgr.StartMount(context.Background(), "acc-1", "s1", "/content/drive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second {
+		t.Fatalf("expected duplicate mount request to reuse job %q, got %q", first, second)
+	}
+	_ = mgr.Cancel(first)
+}
+
 func TestDriveMountStatusAndAlreadyMounted(t *testing.T) {
 	store, err := config.NewStore(t.TempDir())
 	if err != nil {

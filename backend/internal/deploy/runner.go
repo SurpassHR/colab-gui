@@ -81,6 +81,26 @@ func runStream(ctx context.Context, client sshbus.Client, script string, emit fu
 	return sess.Wait()
 }
 
+func runStreamResilient(ctx context.Context, client sshbus.Client, script string, emit func([]byte)) error {
+	var err error
+	for attempt := 0; ; attempt++ {
+		err = runStream(ctx, client, script, emit)
+		if err == nil || ctx.Err() != nil || !isConnectionError(err) || attempt >= len(retryBackoffs) {
+			return err
+		}
+		if emit != nil {
+			emit([]byte(fmt.Sprintf("\n[deploy] SSH connection interrupted (%v), retrying in %s (%d/%d)...\n", err, retryBackoffs[attempt], attempt+1, len(retryBackoffs)+1)))
+		}
+		timer := time.NewTimer(retryBackoffs[attempt])
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		}
+	}
+}
+
 func runCommand(ctx context.Context, client sshbus.Client, cmd string) (string, error) {
 	sess, err := client.NewSession()
 	if err != nil {
@@ -298,7 +318,7 @@ fi
 	fmt.Fprintf(&b, "  TARGET=%s\n", shellQuote(zstTarget))
 	fmt.Fprintf(&b, "  TMP=\"${TARGET}.tmp-%s\"\n", suffix)
 	b.WriteString("  trap 'rm -f \"$TMP\"' EXIT\n")
-	fmt.Fprintf(&b, "  tar -C / %s -cf - %s | zstd -T0 -3 -o \"$TMP\"\n", exclJoined, pathsJoined)
+	fmt.Fprintf(&b, "  tar -C / %s -cf - %s | zstd -T0 -1 -o \"$TMP\"\n", exclJoined, pathsJoined)
 	b.WriteString("else\n")
 	fmt.Fprintf(&b, "  TARGET=%s\n", shellQuote(gzTarget))
 	fmt.Fprintf(&b, "  TMP=\"${TARGET}.tmp-%s\"\n", suffix)
@@ -337,7 +357,7 @@ func buildServiceStartScript(deployID, workdir, envPreamble, startScript string)
 	b.WriteString("set -euo pipefail\n")
 	fmt.Fprintf(&b, "PID_FILE=%s\n", shellQuote(pidFile))
 	fmt.Fprintf(&b, "LOG_FILE=%s\n", shellQuote(logFile))
-	b.WriteString(": > \"$LOG_FILE\"\nrm -f \"$PID_FILE\"\n")
+	b.WriteString(": > \"$LOG_FILE\"\nrm -f \"$PID_FILE\" \"${PID_FILE}.rc\"\n")
 	if workdir != "" {
 		fmt.Fprintf(&b, "cd %s\n", shellQuote(workdir))
 	}
@@ -349,7 +369,40 @@ func buildServiceStartScript(deployID, workdir, envPreamble, startScript string)
 	b.WriteString("APP_RC=0\n")
 	b.WriteString("wait \"$APP_PID\" || APP_RC=$?\n")
 	b.WriteString("wait \"$TAIL_PID\" || true\n")
+	b.WriteString("echo \"$APP_RC\" > \"${PID_FILE}.rc\"\n")
 	b.WriteString("exit \"$APP_RC\"\n")
+	return b.String()
+}
+
+func buildResumeServiceScript(deployID string, offset int64) string {
+	pidFile := fmt.Sprintf("/tmp/colab-app-%s.pid", deployID)
+	logFile := fmt.Sprintf("/tmp/colab-app-%s.log", deployID)
+	if offset < 0 {
+		offset = 0
+	}
+
+	var b strings.Builder
+	b.WriteString("set -euo pipefail\n")
+	fmt.Fprintf(&b, "PID_FILE=%s\n", shellQuote(pidFile))
+	fmt.Fprintf(&b, "LOG_FILE=%s\n", shellQuote(logFile))
+	b.WriteString(`RC_FILE="${PID_FILE}.rc"
+if [ -f "$RC_FILE" ]; then
+  exit "$(cat "$RC_FILE")"
+fi
+if [ ! -f "$PID_FILE" ]; then
+  echo "service pid file missing" >&2
+  exit 1
+fi
+APP_PID="$(cat "$PID_FILE")"
+if ! kill -0 "$APP_PID" 2>/dev/null; then
+  if [ -f "$RC_FILE" ]; then
+    exit "$(cat "$RC_FILE")"
+  fi
+  echo "service process exited while reconnecting" >&2
+  exit 1
+fi
+`)
+	fmt.Fprintf(&b, "tail --pid=\"$APP_PID\" -c +%d -f \"$LOG_FILE\"\n", offset+1)
 	return b.String()
 }
 

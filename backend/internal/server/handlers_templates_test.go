@@ -40,9 +40,9 @@ func newFakeDeploySession(onStart func(cmd string, out *io.PipeWriter, done chan
 	}
 }
 
-func (s *fakeDeploySession) StdinPipe() (io.WriteCloser, error)  { return nil, nil }
-func (s *fakeDeploySession) StdoutPipe() (io.Reader, error)      { return s.stdoutR, nil }
-func (s *fakeDeploySession) StderrPipe() (io.Reader, error)      { return nil, nil }
+func (s *fakeDeploySession) StdinPipe() (io.WriteCloser, error) { return nil, nil }
+func (s *fakeDeploySession) StdoutPipe() (io.Reader, error)     { return s.stdoutR, nil }
+func (s *fakeDeploySession) StderrPipe() (io.Reader, error)     { return nil, nil }
 func (s *fakeDeploySession) RequestPty(string, int, int, ssh.TerminalModes) error {
 	return nil
 }
@@ -534,9 +534,9 @@ func TestDeploymentWebSocketReplaysAndStreamsLogs(t *testing.T) {
 		t.Fatalf("closing WS unexpectedly terminated deployment: status=%s", afterClose.Status)
 	}
 
-	// Disconnect hook terminates active deployment.
-	_ = fc.Close()
-	disconnectDeadline := time.Now().Add(2 * time.Second)
+	// Disconnect hook debounces and then terminates active deployment if reconnect fails.
+	close(fc.done)
+	disconnectDeadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(disconnectDeadline) {
 		st, _ := srv.deploys.Get(dep.DeployID)
 		if st.Status == "failed" {

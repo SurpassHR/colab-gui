@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xmsthc/colab-gui/backend/internal/ports"
@@ -48,6 +49,7 @@ type deployment struct {
 	publicParams        map[string]any
 	updatedAt           time.Time
 	savingSnapshot      bool
+	restored            bool
 	runExited           bool
 	serviceStarted      bool
 	stopRequested       bool
@@ -88,6 +90,7 @@ func (d *deployment) snapshotLocked() Deployment {
 		PortErrors:          portErrsCopy,
 		SnapshotEnabled:     d.tpl.Snapshot.Enabled,
 		SnapshotUsed:        d.snapshotUsed,
+		Restored:            d.restored,
 		SnapshotFingerprint: d.snapshotFingerprint,
 		SnapshotPath:        d.snapshotPath,
 		MountJobID:          d.mountJobID,
@@ -150,6 +153,8 @@ type Manager struct {
 	mountWaiters       map[string]chan driveEventResult
 	pendingDriveEvents map[string]driveEventResult
 	pendingOrder       []string
+	stateFile          string
+	persistMu          sync.Mutex
 }
 
 func NewManager(
@@ -183,6 +188,7 @@ func newDeployID() string {
 
 func (m *Manager) publishSnapshot(snap Deployment) {
 	m.publish("deployment_updated", snap)
+	m.persist()
 }
 
 func (m *Manager) setState(d *deployment, phase, status, errMsg string) {
@@ -538,16 +544,35 @@ func (m *Manager) SaveSnapshot(ctx context.Context, deployID string) (Deployment
 	if !ok {
 		return Deployment{}, ErrNotFound
 	}
+	if m.tpls != nil {
+		if latest, err := m.tpls.Get(d.tpl.ID); err == nil {
+			if latest.Lifecycle.RunMode == "" {
+				latest.Lifecycle.RunMode = "service"
+			}
+			if latest.Lifecycle.Workdir == "" {
+				latest.Lifecycle.Workdir = "/content"
+			}
+			d.mu.Lock()
+			d.tpl = latest
+			d.mu.Unlock()
+		}
+	}
 
 	d.mu.Lock()
-	if isTerminalStatus(d.status) {
-		status := d.status
-		d.mu.Unlock()
-		return Deployment{}, fmt.Errorf("%w: cannot save snapshot while deployment is %s", ErrInvalidParams, status)
-	}
-	if d.savingSnapshot || d.phase != "running" || d.status != "running" {
+	if d.savingSnapshot || d.phase == "saving_snapshot" || d.phase == "installing" || d.phase == "restoring_snapshot" {
 		d.mu.Unlock()
 		return Deployment{}, ErrSnapshotBusy
+	}
+	if !d.restored {
+		if isTerminalStatus(d.status) {
+			status := d.status
+			d.mu.Unlock()
+			return Deployment{}, fmt.Errorf("%w: cannot save snapshot while deployment is %s", ErrInvalidParams, status)
+		}
+		if d.phase != "running" || d.status != "running" {
+			d.mu.Unlock()
+			return Deployment{}, ErrSnapshotBusy
+		}
 	}
 	if !d.tpl.Snapshot.Enabled || len(d.tpl.Snapshot.Paths) == 0 || strings.TrimSpace(d.tpl.Snapshot.ArchiveDir) == "" {
 		tplID := d.tpl.ID
@@ -583,7 +608,7 @@ func (m *Manager) SaveSnapshot(ctx context.Context, deployID string) (Deployment
 		}
 		var updated Deployment
 		changed := false
-		if d.phase == "saving_snapshot" && !isTerminalStatus(d.status) {
+		if d.phase == "saving_snapshot" && (d.restored || !isTerminalStatus(d.status)) {
 			d.phase = prevPhase
 			d.updatedAt = time.Now().UTC()
 			updated = d.snapshotLocked()
@@ -914,11 +939,12 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 		return
 	}
 
-	client, err := m.ssh.GetClient(d.ctx, d.accountID, d.sessionName)
+	baseClient, err := m.ssh.GetClient(d.ctx, d.accountID, d.sessionName)
 	if err != nil {
 		failOrCancel(fmt.Errorf("ssh connect: %w", err))
 		return
 	}
+	client := newResilientClient(d.ctx, m.ssh, d.accountID, d.sessionName, baseClient)
 
 	snapshotUsed := false
 	installed := false
@@ -949,7 +975,7 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 			m.setState(d, "restoring_snapshot", "restoring_snapshot", "")
 			d.appendLine(fmt.Sprintf("[snapshot] restoring %s...", snapPath))
 			restoreScript := buildRestoreSnapshotScript(snapPath, format)
-			if err := runStream(d.ctx, client, restoreScript, d.appendLog); err != nil {
+			if err := runStreamResilient(d.ctx, client, restoreScript, d.appendLog); err != nil {
 				if d.ctx.Err() != nil {
 					failOrCancel(d.ctx.Err())
 					return
@@ -984,7 +1010,7 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 			return
 		}
 		installCmd := buildTaskStartScript("", envPreamble, renderedInstall)
-		if err := runStream(d.ctx, client, installCmd, d.appendLog); err != nil {
+		if err := runStreamResilient(d.ctx, client, installCmd, d.appendLog); err != nil {
 			failOrCancel(fmt.Errorf("install script failed: %w", err))
 			return
 		}
@@ -1029,7 +1055,7 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 			failOrCancel(err)
 			return
 		}
-		if err := runStream(d.ctx, client, linkScript, d.appendLog); err != nil {
+		if err := runStreamResilient(d.ctx, client, linkScript, d.appendLog); err != nil {
 			failOrCancel(fmt.Errorf("linking step failed: %w", err))
 			return
 		}
@@ -1075,7 +1101,26 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 
 	serviceDone := make(chan error, 1)
 	go func() {
-		serviceDone <- runStream(d.ctx, client, serviceScript, d.appendLog)
+		var offset atomic.Int64
+		emit := func(chunk []byte) {
+			offset.Add(int64(len(chunk)))
+			d.appendLog(chunk)
+		}
+		err := runStream(d.ctx, client, serviceScript, emit)
+		for attempt := 0; err != nil && d.ctx.Err() == nil && isConnectionError(err) && attempt < len(retryBackoffs); attempt++ {
+			d.appendLine(fmt.Sprintf("[deploy] SSH connection lost while streaming service logs (%v), reconnecting in %s (%d/%d)...", err, retryBackoffs[attempt], attempt+1, len(retryBackoffs)+1))
+			timer := time.NewTimer(retryBackoffs[attempt])
+			select {
+			case <-timer.C:
+			case <-d.ctx.Done():
+				timer.Stop()
+				serviceDone <- d.ctx.Err()
+				return
+			}
+			resumeScript := buildResumeServiceScript(d.deployID, offset.Load())
+			err = runStream(d.ctx, client, resumeScript, emit)
+		}
+		serviceDone <- err
 	}()
 
 	if tpl.Healthcheck.Type != "" && tpl.Healthcheck.Type != "none" {

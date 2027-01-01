@@ -184,8 +184,7 @@ func (m *Manager) Forward(ctx context.Context, accountID, sessionName string, re
 		}
 	}
 
-	client, err := m.bus.GetClient(ctx, accountID, sessionName)
-	if err != nil {
+	if _, err := m.bus.GetClient(ctx, accountID, sessionName); err != nil {
 		_ = ln.Close()
 		return ForwardRule{}, err
 	}
@@ -214,11 +213,25 @@ func (m *Manager) Forward(ctx context.Context, accountID, sessionName string, re
 	m.forwards[id] = &activeForward{rule: rule, listener: ln, cancel: cancel}
 	m.mu.Unlock()
 
-	go m.serveForward(fctx, client, ln, req.RemotePort)
+	go m.serveForwardBus(fctx, accountID, sessionName, ln, req.RemotePort)
 	return rule, nil
 }
 
 func (m *Manager) serveForward(ctx context.Context, client sshbus.Client, ln net.Listener, remotePort int) {
+	m.serveForwardWithDialer(ctx, ln, remotePort, client.Dial)
+}
+
+func (m *Manager) serveForwardBus(ctx context.Context, accountID, sessionName string, ln net.Listener, remotePort int) {
+	m.serveForwardWithDialer(ctx, ln, remotePort, func(network, addr string) (net.Conn, error) {
+		client, err := m.bus.GetClient(ctx, accountID, sessionName)
+		if err != nil {
+			return nil, err
+		}
+		return client.Dial(network, addr)
+	})
+}
+
+func (m *Manager) serveForwardWithDialer(ctx context.Context, ln net.Listener, remotePort int, dial func(network, addr string) (net.Conn, error)) {
 	remoteAddr := fmt.Sprintf("127.0.0.1:%d", remotePort)
 	for {
 		conn, err := ln.Accept()
@@ -230,7 +243,7 @@ func (m *Manager) serveForward(ctx context.Context, client sshbus.Client, ln net
 			if ctx.Err() != nil {
 				return
 			}
-			remote, err := client.Dial("tcp", remoteAddr)
+			remote, err := dial("tcp", remoteAddr)
 			if err != nil {
 				return
 			}
