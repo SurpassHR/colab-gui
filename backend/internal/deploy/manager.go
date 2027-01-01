@@ -664,9 +664,12 @@ func (m *Manager) runSaveSnapshot(ctx context.Context, d *deployment, client ssh
 	d.appendLine(fmt.Sprintf("[snapshot] saving environment snapshot (%s)...", fingerprint))
 
 	var savedPath string
+	var outMu sync.Mutex
 	var outBuf strings.Builder
 	err = runStream(ctx, client, script, func(chunk []byte) {
+		outMu.Lock()
 		outBuf.Write(chunk)
+		outMu.Unlock()
 		d.appendLog(chunk)
 	})
 	if err != nil {

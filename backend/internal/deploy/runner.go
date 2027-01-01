@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	defaultFingerprintCmd = `python3 -c "import sys; import torch; print(f'py{sys.version_info.major}{sys.version_info.minor}-cu{(torch.version.cuda or \"nocuda\").replace(\".\",\"\")}')" 2>/dev/null || python3 -c "import sys; print(f'py{sys.version_info.major}{sys.version_info.minor}-nocuda')"`
+	defaultFingerprintCmd = `python3 -c 'import sys, torch; v=f"{sys.version_info.major}{sys.version_info.minor}"; c=torch.version.cuda; print(f"py{v}-cu"+c.replace(".","") if c else f"py{v}-nocuda")' 2>/dev/null || python3 -c 'import sys; print(f"py{sys.version_info.major}{sys.version_info.minor}-nocuda")'`
 	snapshotPathMarker    = "__COLAB_SNAPSHOT_PATH__="
 )
 

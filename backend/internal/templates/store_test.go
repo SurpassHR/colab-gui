@@ -2,8 +2,12 @@ package templates
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -129,6 +133,112 @@ func TestStoreCRUDAndRejectDeleteBuiltin(t *testing.T) {
 
 	if err := store.Delete("comfyui"); !errors.Is(err, ErrBuiltinTemplate) {
 		t.Fatalf("expected ErrBuiltinTemplate when deleting comfyui, got %v", err)
+	}
+}
+
+func TestStoreUpsertPreventsForgingBuiltin(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "templates"))
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+
+	forged := minimalValidTemplate("forged-builtin")
+	forged.Builtin = true
+	saved, err := store.Upsert(forged)
+	if err != nil {
+		t.Fatalf("Upsert(forged-builtin) failed: %v", err)
+	}
+	if saved.Builtin {
+		t.Fatalf("expected Upsert to force builtin=false for new template")
+	}
+
+	got, err := store.Get("forged-builtin")
+	if err != nil {
+		t.Fatalf("Get(forged-builtin) failed: %v", err)
+	}
+	if got.Builtin {
+		t.Fatalf("expected persisted forged-builtin to have builtin=false")
+	}
+
+	if err := store.Delete("forged-builtin"); err != nil {
+		t.Fatalf("expected Delete(forged-builtin) to succeed, got %v", err)
+	}
+}
+
+func TestValidateRejectsInvalidEnvKeys(t *testing.T) {
+	for _, badKey := range []string{"", "FOO;id", "123BAD", "BAD-KEY", "A B", "FOO=BAR"} {
+		tpl := minimalValidTemplate("env-test")
+		tpl.Env = map[string]string{badKey: "value"}
+		if err := Validate(&tpl); !errors.Is(err, ErrInvalidTemplate) {
+			t.Fatalf("expected ErrInvalidTemplate for env key %q, got %v", badKey, err)
+		}
+	}
+
+	valid := minimalValidTemplate("env-valid")
+	valid.Env = map[string]string{"_VALID_1": "ok", "FOO": "bar"}
+	if err := Validate(&valid); err != nil {
+		t.Fatalf("expected valid env keys accepted, got %v", err)
+	}
+}
+
+func TestBuiltinComfyUIFingerprintCmd(t *testing.T) {
+	cmdStr := builtinComfyUI().Snapshot.FingerprintCmd
+	if strings.TrimSpace(cmdStr) == "" {
+		t.Fatal("builtin comfyui FingerprintCmd is empty")
+	}
+
+	if out, err := exec.Command("bash", "-n", "-c", cmdStr).CombinedOutput(); err != nil {
+		t.Fatalf("FingerprintCmd failed bash syntax check: %v\noutput: %s", err, string(out))
+	}
+
+	pyVerOut, err := exec.Command("python3", "-c", "import sys; print(f'{sys.version_info.major}{sys.version_info.minor}')").CombinedOutput()
+	if err != nil {
+		t.Fatalf("python3 unavailable: %v\noutput: %s", err, string(pyVerOut))
+	}
+	pyVer := strings.TrimSpace(string(pyVerOut))
+
+	cases := []struct {
+		name     string
+		torchSrc string
+		want     string
+	}{
+		{
+			name:     "cuda 12.4",
+			torchSrc: "class _V:\n    cuda = '12.4'\nversion = _V()\n",
+			want:     fmt.Sprintf("py%s-cu124", pyVer),
+		},
+		{
+			name:     "cuda none",
+			torchSrc: "class _V:\n    cuda = None\nversion = _V()\n",
+			want:     fmt.Sprintf("py%s-nocuda", pyVer),
+		},
+		{
+			name:     "torch unavailable",
+			torchSrc: "raise ImportError('no torch')\n",
+			want:     fmt.Sprintf("py%s-nocuda", pyVer),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stubDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(stubDir, "torch.py"), []byte(tc.torchSrc), 0o600); err != nil {
+				t.Fatalf("write stub torch.py: %v", err)
+			}
+			cmd := exec.Command("bash", "-lc", cmdStr)
+			cmd.Env = append(os.Environ(), "PYTHONPATH="+stubDir)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("FingerprintCmd failed: %v\noutput: %s", err, string(out))
+			}
+			got := strings.TrimSpace(string(out))
+			if got != tc.want {
+				t.Fatalf("expected %q, got %q", tc.want, got)
+			}
+			if !regexp.MustCompile(`^py\d{2,}-(cu\d+|nocuda)$`).MatchString(got) {
+				t.Fatalf("fingerprint %q did not match expected format", got)
+			}
+		})
 	}
 }
 

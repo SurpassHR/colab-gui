@@ -121,7 +121,7 @@ const DEFAULT_COMFYUI_TEMPLATE: AppTemplate = {
       '**/__pycache__',
     ],
     fingerprintCmd:
-      'python3 -c "import sys; import torch; print(f\'py{sys.version_info.major}{sys.version_info.minor}-cu{(torch.version.cuda or "nocuda").replace(".","")}\')" 2>/dev/null || python3 -c "import sys; print(f\'py{sys.version_info.major}{sys.version_info.minor}-nocuda\')"',
+      `python3 -c 'import sys, torch; v=f"{sys.version_info.major}{sys.version_info.minor}"; c=torch.version.cuda; print(f"py{v}-cu"+c.replace(".","") if c else f"py{v}-nocuda")' 2>/dev/null || python3 -c 'import sys; print(f"py{sys.version_info.major}{sys.version_info.minor}-nocuda")'`,
   },
   lifecycle: {
     workdir: '/content/ComfyUI',
@@ -1563,12 +1563,16 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       if (isDesktopInitial) return;
       const current = deploymentsRef.current.find((d) => d.deployId === deployId);
       if (!current) return;
-      if (
-        current.status === 'installing' ||
-        current.status === 'restoring_snapshot' ||
-        current.status === 'saving_snapshot'
-      ) {
-        pushToast({ title: '快照操作正在进行中，请稍候', tone: 'warning' });
+      if (!current.snapshotEnabled || current.status !== 'running' || current.phase !== 'running') {
+        const busy =
+          current.status === 'installing' ||
+          current.status === 'restoring_snapshot' ||
+          current.status === 'saving_snapshot' ||
+          current.phase === 'saving_snapshot';
+        pushToast({
+          title: busy ? '快照操作正在进行中，请稍候' : '仅在部署运行中且已启用快照时可更新快照',
+          tone: 'warning',
+        });
         return;
       }
       const fingerprint = current.snapshotFingerprint || 'py311-cu124';

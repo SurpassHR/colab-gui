@@ -29,6 +29,7 @@ type cmdResult struct {
 	exitCode         int
 	err              error
 	blockCh          chan struct{}
+	streamFn         func(sw, ew io.Writer)
 }
 
 type fakeSSH struct {
@@ -139,6 +140,9 @@ func (s *fakeSession) Start(cmd string) error {
 	go func() {
 		defer close(s.waitDone)
 		res := s.ssh.handler(ctx, cmd)
+		if res.streamFn != nil {
+			res.streamFn(sw, ew)
+		}
 		if res.stdout != "" {
 			_, _ = io.WriteString(sw, res.stdout)
 		}
@@ -429,7 +433,7 @@ func TestManagerFullServiceLifecycleWithSnapshotRestoreAndPorts(t *testing.T) {
 
 	sshFake := newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
 		switch {
-		case strings.Contains(cmd, "print(f'py"):
+		case strings.Contains(cmd, "torch.version.cuda"):
 			return cmdResult{stdout: "py311-cu124\n"}
 		case strings.Contains(cmd, "if [ -s ") && strings.Contains(cmd, ".tar.zst"):
 			return cmdResult{stdout: "zst\n"}
@@ -502,7 +506,7 @@ func TestManagerFirstInstallAutoSavesSnapshot(t *testing.T) {
 	var phases []string
 	sshFake := newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
 		switch {
-		case strings.Contains(cmd, "print(f'py"):
+		case strings.Contains(cmd, "torch.version.cuda"):
 			return cmdResult{stdout: "py311-cu124\n"}
 		case strings.Contains(cmd, "if [ -s ") && strings.Contains(cmd, ".tar.zst"):
 			return cmdResult{stdout: "none\n"}
@@ -743,7 +747,7 @@ func TestManagerDegradesOnSnapshotAndPortForwardErrors(t *testing.T) {
 	var stopCalled bool
 	sshFake := newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
 		switch {
-		case strings.Contains(cmd, "print(f'py"):
+		case strings.Contains(cmd, "torch.version.cuda"):
 			return cmdResult{stdout: "py311-cu124\n"}
 		case strings.Contains(cmd, "if [ -s ") && strings.Contains(cmd, ".tar.zst"):
 			return cmdResult{stdout: "none\n"}
@@ -942,7 +946,7 @@ func TestManagerSaveSnapshotRejectsConcurrentBusy(t *testing.T) {
 
 	sshFake := newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
 		switch {
-		case strings.Contains(cmd, "print(f'py"):
+		case strings.Contains(cmd, "torch.version.cuda"):
 			return cmdResult{stdout: "py311-cu124\n"}
 		case strings.Contains(cmd, "if [ -s ") && strings.Contains(cmd, ".tar.zst"):
 			return cmdResult{stdout: "none\n"}
@@ -1341,5 +1345,67 @@ func TestManagerHealthcheckTimeoutMarksFailedNotCanceled(t *testing.T) {
 	got := waitForStatus(t, mgr, dep.DeployID, "failed")
 	if !strings.Contains(got.Error, "healthcheck") {
 		t.Fatalf("expected healthcheck error, got %+v", got)
+	}
+}
+
+func TestManagerSaveSnapshotConcurrentStdoutStderrRace(t *testing.T) {
+	tpl := baseServiceTemplate("svc-snap-race")
+	tpl.Runtime.RequireDrive = false
+	store := newTestStore(t, tpl)
+	serviceBlock := make(chan struct{})
+	defer close(serviceBlock)
+	wantPath := "/content/drive/MyDrive/apps/svc-snap-race/snapshots/env-py311-cu124.tar.zst"
+
+	sshFake := newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
+		switch {
+		case strings.Contains(cmd, "torch.version.cuda"):
+			return cmdResult{stdout: "py311-cu124\n"}
+		case strings.Contains(cmd, "if [ -s ") && strings.Contains(cmd, ".tar.zst"):
+			return cmdResult{stdout: "none\n"}
+		case strings.Contains(cmd, "INSTALLING_STEP"):
+			return cmdResult{stdout: "installed\n"}
+		case strings.Contains(cmd, "tar -C /"):
+			return cmdResult{
+				streamFn: func(sw, ew io.Writer) {
+					var wg sync.WaitGroup
+					wg.Add(2)
+					go func() {
+						defer wg.Done()
+						for i := 0; i < 200; i++ {
+							_, _ = fmt.Fprintf(sw, "stdout-line-%d\n", i)
+						}
+						_, _ = fmt.Fprintf(sw, "__COLAB_SNAPSHOT_PATH__=%s\n", wantPath)
+					}()
+					go func() {
+						defer wg.Done()
+						for i := 0; i < 200; i++ {
+							_, _ = fmt.Fprintf(ew, "stderr-line-%d\n", i)
+						}
+					}()
+					wg.Wait()
+				},
+			}
+		case strings.Contains(cmd, "curl -fsS"):
+			return cmdResult{exitCode: 0}
+		case strings.Contains(cmd, "STARTING_STEP"):
+			return cmdResult{stdout: "started\n", blockCh: serviceBlock}
+		default:
+			return cmdResult{}
+		}
+	})
+
+	mgr := deploy.NewManager(store, sshFake, &fakeMounts{}, newFakePorts(), nil)
+	dep, err := mgr.Start(context.Background(), "acc1", "sess1", deploy.DeployReq{TemplateID: tpl.ID})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitForStatus(t, mgr, dep.DeployID, "running")
+
+	got, err := mgr.SaveSnapshot(context.Background(), dep.DeployID)
+	if err != nil {
+		t.Fatalf("SaveSnapshot: %v", err)
+	}
+	if got.SnapshotPath != wantPath {
+		t.Fatalf("expected snapshotPath %q, got %q", wantPath, got.SnapshotPath)
 	}
 }

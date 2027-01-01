@@ -40,10 +40,6 @@ export function isTerminalDeploymentStatus(status: DeploymentStatus): boolean {
   return status === 'completed' || status === 'failed' || status === 'canceled' || status === 'stopped';
 }
 
-function isSnapshotBusy(status: DeploymentStatus): boolean {
-  return status === 'installing' || status === 'restoring_snapshot' || status === 'saving_snapshot';
-}
-
 function terminalFontStack(font?: string, fallback?: string): string {
   const clean = (name?: string) => (name || '').replace(/["\\]/g, '').trim();
   const main = clean(font) || 'JetBrains Mono';
@@ -258,9 +254,14 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
   }
 
   const isTerminal = isTerminalDeploymentStatus(deployment.status);
-  const statusLabel = DEPLOY_STATUS_LABELS[deployment.status] ?? deployment.status;
-  const badgeClasses = getStatusBadgeClasses(deployment.status);
-  const snapshotDisabled = savingSnapshot || isSnapshotBusy(deployment.status);
+  const displayStatus: DeploymentStatus =
+    deployment.status === 'running' && deployment.phase === 'saving_snapshot'
+      ? 'saving_snapshot'
+      : deployment.status;
+  const statusLabel = DEPLOY_STATUS_LABELS[displayStatus] ?? displayStatus;
+  const badgeClasses = getStatusBadgeClasses(displayStatus);
+  const snapshotDisabled =
+    savingSnapshot || deployment.status !== 'running' || deployment.phase !== 'running';
   const warnings = deployment.warnings ?? [];
   const portErrors = deployment.portErrors ?? [];
   const hasWarnings = warnings.length > 0 || portErrors.length > 0;
@@ -442,6 +443,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
           <span className="text-text-muted">已转发地址：</span>
           {deployment.forwardedPorts.map((port) => {
             const openUrl = normalizeOpenableUrl(port.localUrl);
+            const isOpenableHttp = port.protocol === 'http' && /^https?:\/\//i.test(openUrl);
             const isCopied = copiedUrl === openUrl;
             return (
               <div
@@ -449,15 +451,19 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
                 className="inline-flex items-center gap-1 rounded bg-raised px-2 py-0.5"
               >
                 <span className="text-text-secondary">{port.label}</span>
-                <button
-                  type="button"
-                  onClick={() => void getPlatformBridge().openExternalUrl(openUrl)}
-                  className="inline-flex items-center gap-1 font-mono text-teal-accent hover:underline"
-                  title="在浏览器中打开"
-                >
-                  {openUrl}
-                  <ExternalLink className="h-3 w-3" />
-                </button>
+                {isOpenableHttp ? (
+                  <button
+                    type="button"
+                    onClick={() => void getPlatformBridge().openExternalUrl(openUrl)}
+                    className="inline-flex items-center gap-1 font-mono text-teal-accent hover:underline"
+                    title="在浏览器中打开"
+                  >
+                    {openUrl}
+                    <ExternalLink className="h-3 w-3" />
+                  </button>
+                ) : (
+                  <span className="font-mono text-text-primary">{openUrl}</span>
+                )}
                 <button
                   type="button"
                   aria-label={`复制链接 ${openUrl}`}

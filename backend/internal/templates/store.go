@@ -19,11 +19,13 @@ const (
 	dirMode         = 0o700
 	idPattern       = `^[a-z0-9][a-z0-9_-]{0,63}$`
 	paramKeyPattern = `^[A-Z][A-Z0-9_]{0,63}$`
+	envKeyPattern   = `^[A-Za-z_][A-Za-z0-9_]*$`
 )
 
 var (
 	idRegex            = regexp.MustCompile(idPattern)
 	paramKeyRegex      = regexp.MustCompile(paramKeyPattern)
+	envKeyRegex        = regexp.MustCompile(envKeyPattern)
 	paramPlaceholderRe = regexp.MustCompile(`\{\{\s*param\.([A-Z][A-Z0-9_]{0,63})\s*\}\}`)
 
 	validCategories = map[string]bool{
@@ -179,6 +181,7 @@ func (s *Store) Upsert(t Template) (Template, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	t.Builtin = false
 	if existing, err := s.readLocked(t.ID); err == nil && existing.Builtin {
 		t.Builtin = true
 	} else if err != nil && !errors.Is(err, ErrNotFound) {
@@ -268,6 +271,12 @@ func Validate(t *Template) error {
 				}
 			}
 			secretKeys[p.Key] = true
+		}
+	}
+
+	for k := range t.Env {
+		if !envKeyRegex.MatchString(k) {
+			return fmt.Errorf("%w: invalid env key %q", ErrInvalidTemplate, k)
 		}
 	}
 

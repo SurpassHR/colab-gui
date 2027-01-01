@@ -513,6 +513,63 @@ describe('NewSessionModal', () => {
     expect(mockDeployTemplate).toHaveBeenCalledTimes(3);
   });
 
+  it('clears createdSession when switching templates after a failed deployTemplate', async () => {
+    mockTemplates = [MOCK_COMFYUI, MOCK_TRAINER];
+    const trainerSession: SessionInfo = {
+      ...CREATED_SESSION,
+      name: 'train-01',
+      accelerator: 'A100',
+      highMem: true,
+    };
+    const trainerDeployment: DeploymentInfo = {
+      ...STARTED_DEPLOYMENT,
+      deployId: 'deploy-train',
+      sessionName: 'train-01',
+      templateId: 'ai-toolkit',
+      templateName: 'AI Toolkit',
+    };
+    mockCreateSession
+      .mockResolvedValueOnce(CREATED_SESSION)
+      .mockResolvedValueOnce(trainerSession);
+    mockDeployTemplate
+      .mockRejectedValueOnce(new Error('comfy deploy failed'))
+      .mockResolvedValueOnce(trainerDeployment);
+
+    const onDeploymentStarted = vi.fn();
+    render(
+      <NewSessionModal
+        open={true}
+        defaultAccountId="acc-alice"
+        onClose={vi.fn()}
+        onDeploymentStarted={onDeploymentStarted}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '模板创建' }));
+    fireEvent.click(screen.getByRole('button', { name: '申请并部署' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('comfy deploy failed');
+    });
+    expect(mockCreateSession).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /AI Toolkit/ }));
+    fireEvent.change(screen.getByLabelText(/API Key/), { target: { value: 'sk-train-123' } });
+    fireEvent.click(screen.getByRole('button', { name: '申请并部署' }));
+
+    await waitFor(() => {
+      expect(mockCreateSession).toHaveBeenCalledTimes(2);
+      expect(mockCreateSession).toHaveBeenLastCalledWith('acc-alice', 'train-01', 'A100', true);
+      expect(mockDeployTemplate).toHaveBeenLastCalledWith('acc-alice', 'train-01', {
+        templateId: 'ai-toolkit',
+        params: {
+          EPOCHS: 10,
+          API_KEY: 'sk-train-123',
+        },
+      });
+      expect(onDeploymentStarted).toHaveBeenCalledWith(trainerDeployment);
+    });
+  });
+
   it('ignores stale in-flight submit results after closing modal', async () => {
     const onClose = vi.fn();
     const onDeploymentStarted = vi.fn();

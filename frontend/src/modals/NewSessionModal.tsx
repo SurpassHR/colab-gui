@@ -174,6 +174,7 @@ export function NewSessionModal({
 
   const handleSelectTemplate = (tpl: AppTemplate) => {
     if (tpl.id === selectedTemplate?.id) return;
+    setCreatedSession(null);
     applyTemplateDefaults(tpl, nameDirty);
   };
 

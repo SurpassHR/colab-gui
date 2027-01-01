@@ -260,6 +260,57 @@ describe('DeployLogPanel', () => {
     expect(screen.queryByRole('button', { name: /更新快照/ })).toBeNull();
   });
 
+  it('disables 更新快照 outside running/running and displays saving_snapshot badge for manual snapshot saves', () => {
+    mockState.deployments = [
+      { ...BASE_DEPLOYMENT, status: 'completed', phase: 'completed' },
+    ];
+    const { rerender } = render(<DeployLogPanel deployId="dep-1" />);
+    expect((screen.getByRole('button', { name: /更新快照/ }) as HTMLButtonElement).disabled).toBe(true);
+
+    mockState.deployments = [
+      { ...BASE_DEPLOYMENT, status: 'failed', phase: 'failed' },
+    ];
+    rerender(<DeployLogPanel deployId="dep-1" />);
+    expect((screen.getByRole('button', { name: /更新快照/ }) as HTMLButtonElement).disabled).toBe(true);
+
+    mockState.deployments = [
+      { ...BASE_DEPLOYMENT, status: 'running', phase: 'saving_snapshot' },
+    ];
+    rerender(<DeployLogPanel deployId="dep-1" />);
+    expect(screen.getByText('正在保存快照')).toBeTruthy();
+    expect((screen.getByRole('button', { name: /更新快照/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('renders tcp forwarded ports as non-link text while keeping the copy button', () => {
+    mockState.deployments = [
+      {
+        ...BASE_DEPLOYMENT,
+        forwardedPorts: [
+          {
+            id: 'fwd-tcp',
+            remotePort: 9000,
+            localPort: 19000,
+            bindAddress: '127.0.0.1',
+            label: 'SSH-Tunnel',
+            protocol: 'tcp',
+            localUrl: 'tcp://127.0.0.1:19000',
+            owned: true,
+          },
+        ],
+      },
+    ];
+
+    render(<DeployLogPanel deployId="dep-1" />);
+
+    expect(screen.getByText('tcp://127.0.0.1:19000')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^tcp:\/\/127\.0\.0\.1:19000$/ })).toBeNull();
+    expect(mockOpenExternalUrl).not.toHaveBeenCalled();
+
+    const copyBtn = screen.getByRole('button', { name: /复制链接 tcp:\/\/127\.0\.0\.1:19000/ });
+    fireEvent.click(copyBtn);
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('tcp://127.0.0.1:19000');
+  });
+
   it('calls cancelDeployment when clicking 停止 (running) or 取消 (in-progress)', async () => {
     const { rerender } = render(<DeployLogPanel deployId="dep-1" />);
 

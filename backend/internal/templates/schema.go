@@ -85,7 +85,7 @@ func SchemaSpec() map[string]any {
 				"required": false,
 				"fields": map[string]any{
 					"enabled":                map[string]any{"type": "bool", "default": false},
-					"autoSaveOnFirstInstall": map[string]any{"type": "bool", "default": true},
+					"autoSaveOnFirstInstall": map[string]any{"type": "bool", "default": false, "description": "Set true to automatically save a snapshot after the first install."},
 					"archiveDir":             map[string]any{"type": "string", "description": "Target Drive directory for snapshot archives."},
 					"archivePrefix":          map[string]any{"type": "string", "default": "env"},
 					"paths":                  map[string]any{"type": "[]string", "description": "Local paths under /content/ to archive (never /content or /content/drive*)."},
