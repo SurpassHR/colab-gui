@@ -304,15 +304,27 @@ export function SessionDrawer({
       {/* Draggable resize handle */}
       <div
         role="separator"
+        tabIndex={0}
         aria-orientation="vertical"
         aria-label="调整侧边栏宽度"
-        title="拖拽调整宽度（双击还原）"
+        aria-valuemin={280}
+        aria-valuemax={620}
+        aria-valuenow={width}
+        title="拖拽调整宽度（双击还原，支持方向键）"
         onPointerDown={handleResizePointerDown}
         onPointerMove={handleResizePointerMove}
         onPointerUp={handleResizePointerUp}
         onPointerCancel={handleResizePointerUp}
         onDoubleClick={() => onWidthChange(392)}
-        className={`absolute inset-y-0 z-30 w-1.5 cursor-col-resize transition-colors ${
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+          e.preventDefault();
+          const step = e.shiftKey ? 32 : 16;
+          const delta = e.key === 'ArrowRight' ? step : -step;
+          const signed = side === 'left' ? delta : -delta;
+          onWidthChange(Math.min(620, Math.max(280, width + signed)));
+        }}
+        className={`absolute inset-y-0 z-30 w-1.5 cursor-col-resize transition-colors focus-visible:bg-amber-accent/60 focus-visible:outline-none ${
           side === 'left' ? '-right-0.5' : '-left-0.5'
         } ${isResizing ? 'bg-amber-accent/60' : 'hover:bg-amber-accent/40'}`}
       />
@@ -473,6 +485,7 @@ export function SessionDrawer({
                 type="button"
                 onClick={handleCopyPath}
                 title="复制当前路径"
+                aria-label="复制当前路径"
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <Copy className="h-3.5 w-3.5" />
@@ -482,6 +495,7 @@ export function SessionDrawer({
                 type="button"
                 onClick={() => setViewMode('list')}
                 title="列表视图"
+                aria-label="列表视图"
                 className={`flex h-7 w-7 items-center justify-center rounded ${
                   viewMode === 'list' ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                 }`}
@@ -492,6 +506,7 @@ export function SessionDrawer({
                 type="button"
                 onClick={() => setViewMode('tree')}
                 title="树形视图"
+                aria-label="树形视图"
                 className={`flex h-7 w-7 items-center justify-center rounded ${
                   viewMode === 'tree' ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                 }`}
@@ -502,6 +517,7 @@ export function SessionDrawer({
                 type="button"
                 onClick={() => setSearchOpen((v) => !v)}
                 title="过滤当前目录"
+                aria-label="过滤当前目录"
                 className={`flex h-7 w-7 items-center justify-center rounded ${
                   searchOpen ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                 }`}
@@ -512,6 +528,7 @@ export function SessionDrawer({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="上传文件到当前目录"
+                aria-label="上传文件到当前目录"
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <Upload className="h-3.5 w-3.5" />
@@ -520,6 +537,7 @@ export function SessionDrawer({
                 type="button"
                 onClick={() => setShowHidden((v) => !v)}
                 title={showHidden ? '隐藏 dotfile' : '显示隐藏文件'}
+                aria-label={showHidden ? '隐藏 dotfile' : '显示隐藏文件'}
                 className={`flex h-7 w-7 items-center justify-center rounded ${
                   showHidden ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                 }`}
@@ -533,6 +551,7 @@ export function SessionDrawer({
                   if (isLiveMode) void loadDir(currentPath);
                 }}
                 title="刷新目录"
+                aria-label="刷新目录"
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
