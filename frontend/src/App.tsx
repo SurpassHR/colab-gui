@@ -15,6 +15,7 @@ import { TopTabBar, sessionTabKey, type WorkspaceTab } from './shell/TopTabBar';
 import { VaultsView } from './shell/VaultsView';
 import { SessionWorkspace } from './shell/SessionWorkspace';
 import { SftpWorkspace } from './shell/SftpWorkspace';
+import { SessionsRail } from './shell/SessionsRail';
 import type { DrawerTabId } from './shell/SessionDrawer';
 
 const SHELL_STATE_KEY = 'colab-gui:shell-state:v1';
@@ -25,6 +26,7 @@ interface PersistedShellState {
   drawerTab: DrawerTabId;
   drawerSide: 'left' | 'right';
   drawerWidth: number;
+  sessionsRailOpen: boolean;
 }
 
 function loadShellState(): PersistedShellState {
@@ -34,6 +36,7 @@ function loadShellState(): PersistedShellState {
     drawerTab: 'files',
     drawerSide: 'left',
     drawerWidth: 392,
+    sessionsRailOpen: false,
   };
   try {
     const raw = window.localStorage.getItem(SHELL_STATE_KEY);
@@ -46,6 +49,7 @@ function loadShellState(): PersistedShellState {
       drawerTab: parsed.drawerTab ?? 'files',
       drawerSide: parsed.drawerSide === 'right' ? 'right' : 'left',
       drawerWidth: Math.min(620, Math.max(280, rawWidth)),
+      sessionsRailOpen: Boolean(parsed.sessionsRailOpen),
     };
   } catch {
     return fallback;
@@ -90,6 +94,7 @@ function Workbench() {
   const [drawerTab, setDrawerTab] = useState<DrawerTabId>(initialShell.drawerTab);
   const [drawerSide, setDrawerSide] = useState<'left' | 'right'>(initialShell.drawerSide);
   const [drawerWidth, setDrawerWidth] = useState<number>(initialShell.drawerWidth);
+  const [sessionsRailOpen, setSessionsRailOpen] = useState<boolean>(initialShell.sessionsRailOpen);
 
   const [sftpPreview, setSftpPreview] = useState<{
     entry: FileEntry;
@@ -106,8 +111,15 @@ function Workbench() {
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
 
   useEffect(() => {
-    saveShellState({ openSessionTabs, drawerOpen, drawerTab, drawerSide, drawerWidth });
-  }, [openSessionTabs, drawerOpen, drawerTab, drawerSide, drawerWidth]);
+    saveShellState({
+      openSessionTabs,
+      drawerOpen,
+      drawerTab,
+      drawerSide,
+      drawerWidth,
+      sessionsRailOpen,
+    });
+  }, [openSessionTabs, drawerOpen, drawerTab, drawerSide, drawerWidth, sessionsRailOpen]);
 
   const openSessionTab = useCallback(
     (accountId: string, sessionName: string) => {
@@ -168,7 +180,14 @@ function Workbench() {
   useEffect(() => {
     return getPlatformBridge().onQuitRequested(() => {
       if (!hasRunningSessions) {
-        saveShellState({ openSessionTabs, drawerOpen, drawerTab, drawerSide, drawerWidth });
+        saveShellState({
+          openSessionTabs,
+          drawerOpen,
+          drawerTab,
+          drawerSide,
+          drawerWidth,
+          sessionsRailOpen,
+        });
         flushPersistedState();
         setQuitConfirmOpen(false);
         void getPlatformBridge().confirmQuit();
@@ -184,6 +203,7 @@ function Workbench() {
     drawerTab,
     drawerSide,
     drawerWidth,
+    sessionsRailOpen,
   ]);
 
   useEffect(() => {
@@ -257,6 +277,8 @@ function Workbench() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-canvas text-text-primary">
       <TopTabBar
         activeTab={activeTab}
+        sessionsRailOpen={sessionsRailOpen}
+        onToggleSessionsRail={() => setSessionsRailOpen((v) => !v)}
         openSessionTabs={openSessionTabs}
         openDeployTabs={openDeployTabs}
         onSelectTab={setActiveTab}
@@ -269,6 +291,15 @@ function Workbench() {
 
       {/* Main Workspace Area */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
+        {sessionsRailOpen && (
+          <SessionsRail
+            activeAccountId={activeTab.kind === 'session' ? activeTab.accountId : undefined}
+            activeSessionName={activeTab.kind === 'session' ? activeTab.sessionName : undefined}
+            onSelectSession={openSessionTab}
+            onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
+            onCollapse={() => setSessionsRailOpen(false)}
+          />
+        )}
         {activeTab.kind === 'vaults' && (
           <VaultsView
             onOpenAddAccount={() => setAddAccountOpen(true)}
@@ -353,7 +384,14 @@ function Workbench() {
         open={quitConfirmOpen}
         onClose={() => setQuitConfirmOpen(false)}
         onBeforeQuit={() => {
-          saveShellState({ openSessionTabs, drawerOpen, drawerTab, drawerSide, drawerWidth });
+          saveShellState({
+            openSessionTabs,
+            drawerOpen,
+            drawerTab,
+            drawerSide,
+            drawerWidth,
+            sessionsRailOpen,
+          });
         }}
       />
 

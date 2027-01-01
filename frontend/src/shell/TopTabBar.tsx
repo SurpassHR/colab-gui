@@ -5,6 +5,7 @@ import {
   FolderOpen,
   LayoutGrid,
   Minus,
+  PanelLeft,
   Plus,
   Server,
   Settings,
@@ -39,6 +40,8 @@ export function sessionTabKey(accountId: string, sessionName: string): string {
 
 interface TopTabBarProps {
   activeTab: WorkspaceTab;
+  sessionsRailOpen?: boolean;
+  onToggleSessionsRail?: () => void;
   openSessionTabs: Array<{ key: string; accountId: string; sessionName: string }>;
   openDeployTabs: Array<{ deployId: string; title: string }>;
   onSelectTab: (tab: WorkspaceTab) => void;
@@ -51,6 +54,8 @@ interface TopTabBarProps {
 
 export function TopTabBar({
   activeTab,
+  sessionsRailOpen = false,
+  onToggleSessionsRail,
   openSessionTabs,
   openDeployTabs,
   onSelectTab,
@@ -124,6 +129,22 @@ export function TopTabBar({
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-accent" title="正在同步" />
           )}
         </div>
+
+        {onToggleSessionsRail && (
+          <button
+            type="button"
+            onClick={onToggleSessionsRail}
+            title={sessionsRailOpen ? '收起会话列表' : '展开会话列表'}
+            aria-label={sessionsRailOpen ? '收起会话列表' : '展开会话列表'}
+            className={`app-no-drag flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
+              sessionsRailOpen
+                ? 'border-amber-accent/30 bg-amber-soft text-amber-accent'
+                : 'border-transparent text-text-secondary hover:bg-hover hover:text-text-primary'
+            }`}
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+        )}
 
         <button
           type="button"

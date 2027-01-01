@@ -479,8 +479,8 @@ export function SessionDrawer({
           </div>
 
           {/* Row 3: SFTP action toolbar */}
-          <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-[#252c38] bg-[#151920] px-2 text-text-secondary">
-            <div className="flex items-center gap-0.5">
+          <div className="flex h-9 shrink-0 items-center justify-between gap-1 overflow-hidden border-b border-[#252c38] bg-[#151920] px-2 text-text-secondary">
+            <div className="workbench-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
               {onSyncFromTerminal && (
                 <button
                   type="button"
@@ -585,9 +585,9 @@ export function SessionDrawer({
             <button
               type="button"
               onClick={onExpandSftp}
-              className="rounded px-1.5 py-0.5 text-[11px] font-medium text-amber-accent hover:bg-amber-soft"
+              className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium text-amber-accent hover:bg-amber-soft"
             >
-              全屏
+              双栏
             </button>
           </div>
 
