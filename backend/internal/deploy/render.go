@@ -11,7 +11,10 @@ import (
 	"github.com/xmsthc/colab-gui/backend/internal/templates"
 )
 
-var placeholderRe = regexp.MustCompile(`\{\{\s*([a-zA-Z][a-zA-Z0-9_.]*)\s*\}\}`)
+var (
+	placeholderRe = regexp.MustCompile(`\{\{\s*([a-zA-Z][a-zA-Z0-9_.]*)\s*\}\}`)
+	envKeyRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
 
 type renderVars struct {
 	mountPath    string
@@ -211,6 +214,9 @@ func buildEnvPreamble(staticEnv map[string]string, publicStrings, secretEnv map[
 	sort.Strings(keys)
 	lines := make([]string, 0, len(keys))
 	for _, k := range keys {
+		if !envKeyRe.MatchString(k) {
+			return "", fmt.Errorf("%w: invalid env key %q", ErrInvalidParams, k)
+		}
 		lines = append(lines, fmt.Sprintf("export %s=%s", k, shellQuote(merged[k])))
 	}
 	return strings.Join(lines, "\n"), nil

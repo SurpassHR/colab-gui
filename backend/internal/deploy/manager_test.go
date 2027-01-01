@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,11 +23,12 @@ import (
 )
 
 type cmdResult struct {
-	stdout   string
-	stderr   string
-	exitCode int
-	err      error
-	blockCh  chan struct{}
+	stdout           string
+	afterCloseStdout string
+	stderr           string
+	exitCode         int
+	err              error
+	blockCh          chan struct{}
 }
 
 type fakeSSH struct {
@@ -147,6 +150,9 @@ func (s *fakeSession) Start(cmd string) error {
 			case <-res.blockCh:
 			case <-s.closed:
 			}
+		}
+		if res.afterCloseStdout != "" {
+			_, _ = io.WriteString(sw, res.afterCloseStdout)
 		}
 		_ = sw.Close()
 		_ = ew.Close()
@@ -1075,6 +1081,228 @@ func TestManagerRejectsInvalidAndSecretInterpolatedParams(t *testing.T) {
 		Params:     map[string]any{"API_KEY": "validsecret", "UNKNOWN": "x"},
 	}); !errors.Is(err, deploy.ErrInvalidParams) {
 		t.Fatalf("expected ErrInvalidParams for unknown param, got %v", err)
+	}
+
+	// Write raw template JSON directly to bypass templates.Store.Upsert validation.
+	rawDir := t.TempDir()
+	rawStore, err := templates.NewStore(rawDir)
+	if err != nil {
+		t.Fatalf("NewStore(rawDir): %v", err)
+	}
+	envSecretTpl := tpl
+	envSecretTpl.ID = "task-secret-env"
+	envSecretTpl.Env = map[string]string{"LEAK": "{{param.API_KEY}}"}
+	envSecretJSON, _ := json.Marshal(envSecretTpl)
+	if err := os.WriteFile(filepath.Join(rawDir, envSecretTpl.ID+".json"), envSecretJSON, 0o600); err != nil {
+		t.Fatalf("WriteFile envSecretTpl: %v", err)
+	}
+	rawMgr := deploy.NewManager(rawStore, newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
+		return cmdResult{}
+	}), &fakeMounts{}, newFakePorts(), nil)
+	if _, err := rawMgr.Start(context.Background(), "acc1", "sess1", deploy.DeployReq{
+		TemplateID: envSecretTpl.ID,
+		Params:     map[string]any{"API_KEY": "validsecret_env"},
+	}); !errors.Is(err, deploy.ErrInvalidParams) {
+		t.Fatalf("expected ErrInvalidParams for {{param.API_KEY}} in env, got %v", err)
+	}
+
+	scriptSecretTpl := tpl
+	scriptSecretTpl.ID = "task-secret-script"
+	scriptSecretTpl.Env = nil
+	scriptSecretTpl.Lifecycle.StartScript = "echo {{param.API_KEY}}"
+	scriptSecretJSON, _ := json.Marshal(scriptSecretTpl)
+	if err := os.WriteFile(filepath.Join(rawDir, scriptSecretTpl.ID+".json"), scriptSecretJSON, 0o600); err != nil {
+		t.Fatalf("WriteFile scriptSecretTpl: %v", err)
+	}
+	dep, err := rawMgr.Start(context.Background(), "acc1", "sess1", deploy.DeployReq{
+		TemplateID: scriptSecretTpl.ID,
+		Params:     map[string]any{"API_KEY": "validsecret_script"},
+	})
+	if err != nil {
+		t.Fatalf("expected async rejection for startScript interpolation, got err=%v", err)
+	}
+	failed := waitForStatus(t, rawMgr, dep.DeployID, "failed")
+	if !strings.Contains(failed.Error, "cannot be interpolated") {
+		t.Fatalf("expected interpolation error, got %+v", failed)
+	}
+	if strings.Contains(failed.Error, "validsecret_script") {
+		t.Fatalf("error leaked secret value: %+v", failed)
+	}
+}
+
+func TestManagerBuildEnvPreambleRejectsShellInjectionKeys(t *testing.T) {
+	rawDir := t.TempDir()
+	store, err := templates.NewStore(rawDir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	badKeys := []string{"FOO;id", "BAD-KEY", "1INVALID", "A B"}
+	for i, badKey := range badKeys {
+		tpl := templates.Template{
+			SchemaVersion: 1,
+			ID:            fmt.Sprintf("bad-env-%d", i),
+			Name:          "Bad Env",
+			Env:           map[string]string{badKey: "1"},
+			Lifecycle: templates.LifecycleConfig{
+				Workdir:     "/content",
+				RunMode:     "task",
+				StartScript: "echo hi",
+			},
+		}
+		b, _ := json.Marshal(tpl)
+		if err := os.WriteFile(filepath.Join(rawDir, tpl.ID+".json"), b, 0o600); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		mgr := deploy.NewManager(store, newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
+			return cmdResult{}
+		}), &fakeMounts{}, newFakePorts(), nil)
+		if _, err := mgr.Start(context.Background(), "acc1", "sess1", deploy.DeployReq{TemplateID: tpl.ID}); !errors.Is(err, deploy.ErrInvalidParams) {
+			t.Fatalf("expected ErrInvalidParams for env key %q, got %v", badKey, err)
+		}
+	}
+}
+
+type disconnectOnForwardPorts struct {
+	*fakePorts
+	onForward func()
+	once      sync.Once
+}
+
+func (p *disconnectOnForwardPorts) Forward(ctx context.Context, accountID, sessionName string, req ports.ForwardReq) (ports.ForwardRule, error) {
+	rule, err := p.fakePorts.Forward(ctx, accountID, sessionName, req)
+	p.once.Do(func() {
+		if p.onForward != nil {
+			p.onForward()
+		}
+	})
+	return rule, err
+}
+
+func TestManagerTerminateSessionRedactsTrailingLogsAndNeverResurrects(t *testing.T) {
+	tpl := baseServiceTemplate("svc-disconnect-race")
+	tpl.Runtime.RequireDrive = false
+	tpl.Snapshot.Enabled = false
+	tpl.Params = []templates.TemplateParam{
+		{Key: "HF_TOKEN", Label: "HF Token", Type: "secret", Required: true},
+	}
+	tpl.Ports = []templates.PortSpec{
+		{RemotePort: 8188, LocalPort: 0, BindAddress: "127.0.0.1", Label: "App", Protocol: "http"},
+		{RemotePort: 8189, LocalPort: 0, BindAddress: "127.0.0.1", Label: "Extra", Protocol: "http"},
+	}
+	store := newTestStore(t, tpl)
+	events := &eventCollector{}
+	secret := "hf_disconnect_secret_9999"
+	serviceBlock := make(chan struct{})
+	basePorts := newFakePorts()
+	hookPorts := &disconnectOnForwardPorts{fakePorts: basePorts}
+
+	sshFake := newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
+		switch {
+		case strings.Contains(cmd, "curl -fsS"):
+			return cmdResult{exitCode: 0}
+		case strings.Contains(cmd, "STARTING_STEP"):
+			return cmdResult{
+				stdout:           "booting\n",
+				afterCloseStdout: "trailing leak=" + secret + "\n",
+				blockCh:          serviceBlock,
+			}
+		default:
+			return cmdResult{}
+		}
+	})
+
+	mgr := deploy.NewManager(store, sshFake, &fakeMounts{}, hookPorts, events.publish)
+	discDone := make(chan struct{})
+	hookPorts.onForward = func() {
+		go func() {
+			defer close(discDone)
+			mgr.HandleSessionDisconnect("acc1", "sess1")
+		}()
+		// Give HandleSessionDisconnect a chance to cancel before forwardPorts continues.
+		time.Sleep(30 * time.Millisecond)
+	}
+
+	dep, err := mgr.Start(context.Background(), "acc1", "sess1", deploy.DeployReq{
+		TemplateID: tpl.ID,
+		Params:     map[string]any{"HF_TOKEN": secret},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	<-discDone
+
+	got, ok := mgr.Get(dep.DeployID)
+	if !ok || got.Status != "failed" || got.Phase != "failed" {
+		t.Fatalf("expected terminal failed status/phase after disconnect, got %+v", got)
+	}
+	if len(basePorts.List("acc1", "sess1").Forwards) != 0 {
+		t.Fatalf("expected zero dangling forwards after disconnect, got %+v", basePorts.List("acc1", "sess1").Forwards)
+	}
+	if len(basePorts.reqs) > 1 {
+		t.Fatalf("expected forwardPorts to stop after cancellation, got %d requests", len(basePorts.reqs))
+	}
+	sawFailed := false
+	for _, ev := range events.snapshot() {
+		if ev.eventType != "deployment_updated" {
+			continue
+		}
+		if strings.Contains(ev.payload, `"status":"failed"`) {
+			sawFailed = true
+		} else if sawFailed {
+			t.Fatalf("SSE emitted post-terminal event after failed: %s", ev.payload)
+		}
+	}
+	if !sawFailed {
+		t.Fatalf("expected failed SSE event")
+	}
+
+	logs, _, _, err := mgr.ReadLogs(dep.DeployID, 0)
+	if err != nil {
+		t.Fatalf("ReadLogs: %v", err)
+	}
+	if strings.Contains(string(logs), secret) {
+		t.Fatalf("trailing log leaked secret after disconnect: %q", string(logs))
+	}
+	if !strings.Contains(string(logs), "***") {
+		t.Fatalf("expected redacted marker in trailing log, got %q", string(logs))
+	}
+}
+
+func TestManagerSaveSnapshotRejectsTerminalAndEarlyPhases(t *testing.T) {
+	tpl := baseServiceTemplate("svc-snap-states")
+	store := newTestStore(t, tpl)
+	jobIDCh := make(chan string, 1)
+	mounts := &fakeMounts{
+		onStart: func(jobID, accountID, sessionName, mountPath string) {
+			jobIDCh <- jobID
+		},
+	}
+	mgr := deploy.NewManager(store, newFakeSSH(func(ctx context.Context, cmd string) cmdResult {
+		return cmdResult{}
+	}), mounts, newFakePorts(), nil)
+
+	dep, err := mgr.Start(context.Background(), "acc1", "sess1", deploy.DeployReq{TemplateID: tpl.ID})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	<-jobIDCh
+	waitForStatus(t, mgr, dep.DeployID, "awaiting_drive")
+
+	if _, err := mgr.SaveSnapshot(context.Background(), dep.DeployID); !errors.Is(err, deploy.ErrSnapshotBusy) {
+		t.Fatalf("expected ErrSnapshotBusy during awaiting_drive, got %v", err)
+	}
+
+	if err := mgr.Cancel(context.Background(), dep.DeployID); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	waitForStatus(t, mgr, dep.DeployID, "canceled")
+
+	if _, err := mgr.SaveSnapshot(context.Background(), dep.DeployID); !errors.Is(err, deploy.ErrInvalidParams) {
+		t.Fatalf("expected ErrInvalidParams on terminal deployment, got %v", err)
+	}
+	got, _ := mgr.Get(dep.DeployID)
+	if got.Phase != "canceled" || got.Status != "canceled" {
+		t.Fatalf("terminal deployment phase must remain canceled, got %+v", got)
 	}
 }
 

@@ -48,6 +48,7 @@ type deployment struct {
 	publicParams        map[string]any
 	updatedAt           time.Time
 	savingSnapshot      bool
+	runExited           bool
 	serviceStarted      bool
 	stopRequested       bool
 	terminalTarget      string
@@ -186,6 +187,10 @@ func (m *Manager) publishSnapshot(snap Deployment) {
 
 func (m *Manager) setState(d *deployment, phase, status, errMsg string) {
 	d.mu.Lock()
+	if isTerminalStatus(d.status) {
+		d.mu.Unlock()
+		return
+	}
 	d.phase = phase
 	d.status = status
 	if errMsg != "" || isTerminalStatus(status) {
@@ -512,14 +517,17 @@ func (m *Manager) terminateSession(accountID, sessionName, targetStatus, errMsg 
 
 	for _, d := range targets {
 		d.mu.Lock()
-		d.stopRequested = true
-		d.terminalTarget = targetStatus
-		d.terminalErr = errMsg
+		if !isTerminalStatus(d.status) {
+			d.stopRequested = true
+			d.terminalTarget = targetStatus
+			d.terminalErr = errMsg
+		}
 		cancel := d.cancel
 		d.mu.Unlock()
 		cancel()
-		m.unforwardOwnedPorts(d)
-		m.finalize(d, targetStatus, errMsg)
+		// Wait for runDeployment to finish so secrets stay redacted during trailing
+		// writes and sessionActive is not freed while the old goroutine is still active.
+		<-d.done
 	}
 }
 
@@ -532,7 +540,12 @@ func (m *Manager) SaveSnapshot(ctx context.Context, deployID string) (Deployment
 	}
 
 	d.mu.Lock()
-	if d.savingSnapshot || d.phase == "installing" || d.phase == "restoring_snapshot" || d.phase == "saving_snapshot" {
+	if isTerminalStatus(d.status) {
+		status := d.status
+		d.mu.Unlock()
+		return Deployment{}, fmt.Errorf("%w: cannot save snapshot while deployment is %s", ErrInvalidParams, status)
+	}
+	if d.savingSnapshot || d.phase != "running" || d.status != "running" {
 		d.mu.Unlock()
 		return Deployment{}, ErrSnapshotBusy
 	}
@@ -548,22 +561,41 @@ func (m *Manager) SaveSnapshot(ctx context.Context, deployID string) (Deployment
 	snap := d.snapshotLocked()
 	accountID := d.accountID
 	sessionName := d.sessionName
+	depCtx := d.ctx
 	d.mu.Unlock()
 	m.publishSnapshot(snap)
+
+	snapCtx, snapCancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-depCtx.Done():
+			snapCancel()
+		case <-snapCtx.Done():
+		}
+	}()
+	defer snapCancel()
 
 	defer func() {
 		d.mu.Lock()
 		d.savingSnapshot = false
+		if d.runExited {
+			d.redactor.clear()
+		}
+		var updated Deployment
+		changed := false
 		if d.phase == "saving_snapshot" && !isTerminalStatus(d.status) {
 			d.phase = prevPhase
 			d.updatedAt = time.Now().UTC()
+			updated = d.snapshotLocked()
+			changed = true
 		}
-		updated := d.snapshotLocked()
 		d.mu.Unlock()
-		m.publishSnapshot(updated)
+		if changed {
+			m.publishSnapshot(updated)
+		}
 	}()
 
-	client, err := m.ssh.GetClient(ctx, accountID, sessionName)
+	client, err := m.ssh.GetClient(snapCtx, accountID, sessionName)
 	if err != nil {
 		d.appendLine(fmt.Sprintf("[snapshot] failed to get SSH client: %v", err))
 		d.mu.Lock()
@@ -572,7 +604,7 @@ func (m *Manager) SaveSnapshot(ctx context.Context, deployID string) (Deployment
 		return out, err
 	}
 
-	if err := m.runSaveSnapshot(ctx, d, client); err != nil {
+	if err := m.runSaveSnapshot(snapCtx, d, client); err != nil {
 		d.appendLine(fmt.Sprintf("[snapshot] save failed: %v", err))
 		d.mu.Lock()
 		out := d.snapshotLocked()
@@ -664,6 +696,16 @@ func (m *Manager) forwardPorts(d *deployment, portSpecs []templates.PortSpec) {
 		return
 	}
 	for _, ps := range portSpecs {
+		if d.ctx.Err() != nil {
+			return
+		}
+		d.mu.Lock()
+		terminated := isTerminalStatus(d.status) || d.stopRequested
+		d.mu.Unlock()
+		if terminated {
+			return
+		}
+
 		existing := m.ports.List(d.accountID, d.sessionName)
 		existingIDs := make(map[string]bool, len(existing.Forwards))
 		for _, r := range existing.Forwards {
@@ -686,6 +728,12 @@ func (m *Manager) forwardPorts(d *deployment, portSpecs []templates.PortSpec) {
 			ReuseExisting: true,
 		})
 		if err != nil {
+			d.mu.Lock()
+			terminated = isTerminalStatus(d.status) || d.stopRequested
+			d.mu.Unlock()
+			if d.ctx.Err() != nil || terminated {
+				return
+			}
 			warn := fmt.Sprintf("port %d forward failed: %v", ps.RemotePort, err)
 			d.appendLine("[ports] warning: " + warn)
 			d.mu.Lock()
@@ -718,6 +766,13 @@ func (m *Manager) forwardPorts(d *deployment, portSpecs []templates.PortSpec) {
 			Owned:       owned,
 		}
 		d.mu.Lock()
+		if d.ctx.Err() != nil || isTerminalStatus(d.status) || d.stopRequested {
+			d.mu.Unlock()
+			if owned {
+				_ = m.ports.Unforward(rule.ID)
+			}
+			return
+		}
 		d.forwardedPorts = append(d.forwardedPorts, fp)
 		if owned {
 			d.ownedForwardIDs = append(d.ownedForwardIDs, rule.ID)
@@ -763,7 +818,10 @@ func (m *Manager) finalize(d *deployment, status, errMsg string) {
 		snap = d.snapshotLocked()
 		changed = true
 	}
-	d.redactor.clear()
+	d.runExited = true
+	if !d.savingSnapshot {
+		d.redactor.clear()
+	}
 	d.mu.Unlock()
 
 	if changed {
@@ -958,6 +1016,10 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 	}
 
 	if len(tpl.Drive.EnsureDirs) > 0 || len(tpl.Drive.Symlinks) > 0 || len(tpl.Drive.Files) > 0 {
+		if d.ctx.Err() != nil {
+			failOrCancel(d.ctx.Err())
+			return
+		}
 		m.setState(d, "linking", "linking", "")
 		linkScript, err := buildLinkScript(tpl, vars)
 		if err != nil {
@@ -968,6 +1030,11 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 			failOrCancel(fmt.Errorf("linking step failed: %w", err))
 			return
 		}
+	}
+
+	if d.ctx.Err() != nil {
+		failOrCancel(d.ctx.Err())
+		return
 	}
 
 	workdir, err := renderString(tpl.Lifecycle.Workdir, vars)
@@ -984,6 +1051,10 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 	if tpl.Lifecycle.RunMode == "task" {
 		m.setState(d, "starting", "starting", "")
 		m.forwardPorts(d, tpl.Ports)
+		if d.ctx.Err() != nil {
+			failOrCancel(d.ctx.Err())
+			return
+		}
 		taskScript := buildTaskStartScript(workdir, envPreamble, renderedStart)
 		if err := runStream(d.ctx, client, taskScript, d.appendLog); err != nil {
 			failOrCancel(fmt.Errorf("task exited with error: %w", err))
@@ -1030,6 +1101,7 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 			hcCancel()
 			if err != nil {
 				if d.ctx.Err() != nil {
+					<-serviceDone
 					failOrCancel(d.ctx.Err())
 					return
 				}
@@ -1042,9 +1114,21 @@ func (m *Manager) runDeployment(d *deployment, tpl templates.Template, vars rend
 		}
 	}
 
+	if d.ctx.Err() != nil {
+		<-serviceDone
+		failOrCancel(d.ctx.Err())
+		return
+	}
+
 	if len(tpl.Ports) > 0 {
 		m.setState(d, "forwarding_ports", "forwarding_ports", "")
 		m.forwardPorts(d, tpl.Ports)
+	}
+
+	if d.ctx.Err() != nil {
+		<-serviceDone
+		failOrCancel(d.ctx.Err())
+		return
 	}
 
 	m.setState(d, "running", "running", "")
