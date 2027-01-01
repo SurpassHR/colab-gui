@@ -20,7 +20,11 @@ import (
 	"github.com/xmsthc/colab-gui/backend/internal/config"
 )
 
-const DefaultTimeout = 600 * time.Second
+const (
+	DefaultTimeout      = 600 * time.Second
+	mountHistoryTTL     = 10 * time.Minute
+	mountHistoryMaxSize = 64
+)
 
 var urlRe = regexp.MustCompile(`https://[^\s"'<>]+`)
 
@@ -31,16 +35,58 @@ type Event struct {
 
 type Publisher func(Event)
 
+type MountStatus struct {
+	MountJobID     string   `json:"mountJobId"`
+	AccountID      string   `json:"accountId"`
+	SessionName    string   `json:"sessionName"`
+	MountPath      string   `json:"mountPath"`
+	Status         string   `json:"status"` // starting | awaiting_auth | mounting | mounted | failed | canceled
+	AlreadyMounted bool     `json:"alreadyMounted,omitempty"`
+	AuthURL        string   `json:"authUrl,omitempty"`
+	Email          string   `json:"email,omitempty"`
+	Error          string   `json:"error,omitempty"`
+	Logs           []string `json:"logs,omitempty"`
+	UpdatedAt      string   `json:"updatedAt"`
+}
+
+type historyEntry struct {
+	status    MountStatus
+	updatedAt time.Time
+}
+
 type job struct {
 	id          string
 	accountID   string
 	sessionName string
 	mountPath   string
+	email       string
+	status      string
+	authURL     string
+	errMsg      string
+	logs        []string
+	updatedAt   time.Time
+	canceled    bool
 	ptmx        *os.File
 	cmd         *exec.Cmd
 	cancel      context.CancelFunc
 	mu          sync.Mutex
 	closed      bool
+}
+
+func (j *job) snapshotLocked() MountStatus {
+	logsCopy := append([]string(nil), j.logs...)
+	return MountStatus{
+		MountJobID:  j.id,
+		AccountID:   j.accountID,
+		SessionName: j.sessionName,
+		MountPath:   j.mountPath,
+		Status:      j.status,
+		AuthURL:     j.authURL,
+		Email:       j.email,
+		Error:       j.errMsg,
+		Logs:        logsCopy,
+		UpdatedAt:   j.updatedAt.UTC().Format(time.RFC3339),
+	}
 }
 
 type VerifyFunc func(ctx context.Context, accountID, sessionName, mountPath string) error
@@ -53,6 +99,7 @@ type Manager struct {
 	verify  VerifyFunc
 	mu      sync.Mutex
 	jobs    map[string]*job
+	history map[string]historyEntry
 }
 
 func (m *Manager) SetVerifier(fn VerifyFunc) {
@@ -71,7 +118,91 @@ func NewManager(runner *colab.Runner, store *config.Store, publish Publisher) *M
 		publish: publish,
 		timeout: DefaultTimeout,
 		jobs:    make(map[string]*job),
+		history: make(map[string]historyEntry),
 	}
+}
+
+func (m *Manager) recordHistoryLocked(st MountStatus, now time.Time) {
+	if m.history == nil {
+		m.history = make(map[string]historyEntry)
+	}
+	for id, entry := range m.history {
+		if now.Sub(entry.updatedAt) > mountHistoryTTL {
+			delete(m.history, id)
+		}
+	}
+	m.history[st.MountJobID] = historyEntry{status: st, updatedAt: now}
+	for len(m.history) > mountHistoryMaxSize {
+		var oldestID string
+		var oldestAt time.Time
+		for id, entry := range m.history {
+			if oldestID == "" || entry.updatedAt.Before(oldestAt) {
+				oldestID = id
+				oldestAt = entry.updatedAt
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(m.history, oldestID)
+	}
+}
+
+func (m *Manager) Status(jobID string) (MountStatus, bool) {
+	m.mu.Lock()
+	j, ok := m.jobs[jobID]
+	if !ok {
+		entry, hok := m.history[jobID]
+		if hok && time.Since(entry.updatedAt) <= mountHistoryTTL {
+			m.mu.Unlock()
+			return entry.status, true
+		}
+		m.mu.Unlock()
+		return MountStatus{}, false
+	}
+	m.mu.Unlock()
+
+	j.mu.Lock()
+	snap := j.snapshotLocked()
+	j.mu.Unlock()
+	return snap, true
+}
+
+func (m *Manager) LatestForSession(accountID, sessionName string) (MountStatus, bool) {
+	m.mu.Lock()
+	var active *job
+	for _, j := range m.jobs {
+		if j.accountID == accountID && j.sessionName == sessionName {
+			active = j
+			break
+		}
+	}
+	if active != nil {
+		m.mu.Unlock()
+		active.mu.Lock()
+		snap := active.snapshotLocked()
+		active.mu.Unlock()
+		return snap, true
+	}
+	var best historyEntry
+	found := false
+	now := time.Now()
+	for _, entry := range m.history {
+		if now.Sub(entry.updatedAt) > mountHistoryTTL {
+			continue
+		}
+		if entry.status.AccountID == accountID && entry.status.SessionName == sessionName {
+			if !found || entry.updatedAt.After(best.updatedAt) {
+				best = entry
+				found = true
+			}
+		}
+	}
+	m.mu.Unlock()
+	if !found {
+		return MountStatus{}, false
+	}
+	return best.status, true
 }
 
 func (m *Manager) StartMount(ctx context.Context, accountID, sessionName, mountPath string) (string, error) {
@@ -82,14 +213,52 @@ func (m *Manager) StartMount(ctx context.Context, accountID, sessionName, mountP
 			mountPath = "/content/drive"
 		}
 	}
-	bin, args, env, err := m.runner.CommandArgs(accountID, "drivemount", "-s", sessionName, mountPath)
-	if err != nil {
-		return "", err
-	}
 
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	jobID := "mount-" + hex.EncodeToString(b)
+
+	m.mu.Lock()
+	verify := m.verify
+	m.mu.Unlock()
+	if verify != nil {
+		vctx, vcancel := context.WithTimeout(ctx, 5*time.Second)
+		err := verify(vctx, accountID, sessionName, mountPath)
+		vcancel()
+		if err == nil {
+			now := time.Now().UTC()
+			if m.runner != nil {
+				m.runner.MarkDriveMounted(accountID, sessionName, mountPath)
+			}
+			st := MountStatus{
+				MountJobID:     jobID,
+				AccountID:      accountID,
+				SessionName:    sessionName,
+				MountPath:      mountPath,
+				Status:         "mounted",
+				AlreadyMounted: true,
+				UpdatedAt:      now.Format(time.RFC3339),
+			}
+			m.mu.Lock()
+			m.recordHistoryLocked(st, now)
+			m.mu.Unlock()
+			m.publish(Event{
+				Type: "drive_mounted",
+				Data: map[string]string{
+					"mountJobId":  jobID,
+					"accountId":   accountID,
+					"sessionName": sessionName,
+					"mountPath":   mountPath,
+				},
+			})
+			return jobID, nil
+		}
+	}
+
+	bin, args, env, err := m.runner.CommandArgs(accountID, "drivemount", "-s", sessionName, mountPath)
+	if err != nil {
+		return "", err
+	}
 
 	email := accountID
 	browser := ""
@@ -101,7 +270,6 @@ func (m *Manager) StartMount(ctx context.Context, accountID, sessionName, mountP
 	}
 
 	jobCtx, cancel := context.WithTimeout(context.Background(), m.timeout)
-	_ = ctx
 	cmd := exec.CommandContext(jobCtx, bin, args...)
 	cmd.Env = env
 	ptmx, err := pty.Start(cmd)
@@ -115,6 +283,9 @@ func (m *Manager) StartMount(ctx context.Context, accountID, sessionName, mountP
 		accountID:   accountID,
 		sessionName: sessionName,
 		mountPath:   mountPath,
+		email:       email,
+		status:      "starting",
+		updatedAt:   time.Now().UTC(),
 		ptmx:        ptmx,
 		cmd:         cmd,
 		cancel:      cancel,
@@ -128,16 +299,28 @@ func (m *Manager) StartMount(ctx context.Context, accountID, sessionName, mountP
 }
 
 func (m *Manager) watch(j *job, email, browser, browserProfileDir string) {
-	defer func() {
+	finish := func(finalStatus, errMsg string) {
+		now := time.Now().UTC()
 		j.mu.Lock()
+		if j.canceled && finalStatus != "mounted" {
+			finalStatus = "canceled"
+			if errMsg == "" {
+				errMsg = "canceled"
+			}
+		}
+		j.status = finalStatus
+		j.errMsg = errMsg
+		j.updatedAt = now
 		j.closed = true
 		_ = j.ptmx.Close()
+		snap := j.snapshotLocked()
 		j.mu.Unlock()
 		j.cancel()
 		m.mu.Lock()
 		delete(m.jobs, j.id)
+		m.recordHistoryLocked(snap, now)
 		m.mu.Unlock()
-	}()
+	}
 
 	sawAuthHeader := false
 	authEmitted := false
@@ -156,6 +339,13 @@ func (m *Manager) watch(j *job, email, browser, browserProfileDir string) {
 		if len(lastLines) > 20 {
 			lastLines = lastLines[1:]
 		}
+		j.mu.Lock()
+		j.logs = append(j.logs, line)
+		if len(j.logs) > 40 {
+			j.logs = j.logs[len(j.logs)-40:]
+		}
+		j.updatedAt = time.Now().UTC()
+		j.mu.Unlock()
 		m.publish(Event{
 			Type: "drive_mount_log",
 			Data: map[string]string{
@@ -170,6 +360,11 @@ func (m *Manager) watch(j *job, email, browser, browserProfileDir string) {
 		if sawAuthHeader && !authEmitted {
 			if match := urlRe.FindString(line); match != "" {
 				authEmitted = true
+				j.mu.Lock()
+				j.status = "awaiting_auth"
+				j.authURL = match
+				j.updatedAt = time.Now().UTC()
+				j.mu.Unlock()
 				m.publish(Event{
 					Type: "drive_auth_required",
 					Data: map[string]string{
@@ -224,6 +419,7 @@ func (m *Manager) watch(j *job, email, browser, browserProfileDir string) {
 		if len(lastLines) > 0 {
 			errMsg = lastLines[len(lastLines)-1]
 		}
+		finish("failed", errMsg)
 		m.publish(Event{
 			Type: "drive_mount_failed",
 			Data: map[string]string{
@@ -244,13 +440,15 @@ func (m *Manager) watch(j *job, email, browser, browserProfileDir string) {
 		verifyErr := verify(vctx, j.accountID, j.sessionName, j.mountPath)
 		vcancel()
 		if verifyErr != nil {
+			errMsg := "drive mount verification failed: " + verifyErr.Error()
+			finish("failed", errMsg)
 			m.publish(Event{
 				Type: "drive_mount_failed",
 				Data: map[string]string{
 					"mountJobId":  j.id,
 					"accountId":   j.accountID,
 					"sessionName": j.sessionName,
-					"error":       "drive mount verification failed: " + verifyErr.Error(),
+					"error":       errMsg,
 				},
 			})
 			return
@@ -258,6 +456,7 @@ func (m *Manager) watch(j *job, email, browser, browserProfileDir string) {
 	}
 
 	m.runner.MarkDriveMounted(j.accountID, j.sessionName, j.mountPath)
+	finish("mounted", "")
 	m.publish(Event{
 		Type: "drive_mounted",
 		Data: map[string]string{
@@ -281,6 +480,8 @@ func (m *Manager) Confirm(jobID string) error {
 	if j.closed {
 		return fmt.Errorf("mount job %q already closed", jobID)
 	}
+	j.status = "mounting"
+	j.updatedAt = time.Now().UTC()
 	_, err := j.ptmx.Write([]byte("\n"))
 	return err
 }
@@ -294,6 +495,9 @@ func (m *Manager) Cancel(jobID string) error {
 	}
 	j.cancel()
 	j.mu.Lock()
+	j.canceled = true
+	j.status = "canceled"
+	j.updatedAt = time.Now().UTC()
 	_ = j.ptmx.Close()
 	j.mu.Unlock()
 	return nil

@@ -177,6 +177,34 @@ type CreateSessionReq struct {
 	HighMem     bool   `json:"highMem"`
 }
 
+type AcceleratorSpec struct {
+	ID               string   `json:"id"`
+	Label            string   `json:"label"`
+	Kind             string   `json:"kind"`
+	VRAMGB           *int     `json:"vramGB,omitempty"`
+	HighMemSupported bool     `json:"highMemSupported"`
+	TierHint         string   `json:"tierHint"`
+	CUPerHour        float64  `json:"cuPerHour"`
+	CUPerHourHighMem *float64 `json:"cuPerHourHighMem,omitempty"`
+	CURateNote       string   `json:"cuRateNote"`
+}
+
+func intPtr(v int) *int         { return &v }
+func floatPtr(v float64) *float64 { return &v }
+
+func AcceleratorsCatalog() []AcceleratorSpec {
+	return []AcceleratorSpec{
+		{ID: "T4", Label: "NVIDIA T4", Kind: "gpu", VRAMGB: intPtr(16), HighMemSupported: true, TierHint: "Free / Pro", CUPerHour: 1.17, CUPerHourHighMem: floatPtr(1.27), CURateNote: "~1.07–1.27 CU/h"},
+		{ID: "L4", Label: "NVIDIA L4", Kind: "gpu", VRAMGB: intPtr(24), HighMemSupported: false, TierHint: "Pro", CUPerHour: 1.71, CURateNote: "~1.54–1.71 CU/h"},
+		{ID: "G4", Label: "NVIDIA G4 (RTX PRO 6000)", Kind: "gpu", VRAMGB: intPtr(96), HighMemSupported: false, TierHint: "Pro / Pro+", CUPerHour: 6.71, CURateNote: "~6.4–6.7 CU/h"},
+		{ID: "A100", Label: "NVIDIA A100", Kind: "gpu", VRAMGB: intPtr(40), HighMemSupported: true, TierHint: "Pro / Pro+", CUPerHour: 5.40, CUPerHourHighMem: floatPtr(6.77), CURateNote: "~5.3–7.5 CU/h"},
+		{ID: "H100", Label: "NVIDIA H100", Kind: "gpu", VRAMGB: intPtr(80), HighMemSupported: false, TierHint: "Pro+", CUPerHour: 18.05, CURateNote: "~18.05 CU/h"},
+		{ID: "V5E1", Label: "TPU v5e-1", Kind: "tpu", VRAMGB: intPtr(16), HighMemSupported: false, TierHint: "Pro / Pro+", CUPerHour: 2.92, CURateNote: "~2.92 CU/h"},
+		{ID: "V6E1", Label: "TPU v6e-1", Kind: "tpu", VRAMGB: intPtr(32), HighMemSupported: false, TierHint: "Pro+", CUPerHour: 4.08, CURateNote: "~4.08 CU/h"},
+		{ID: "CPU", Label: "CPU Runtime", Kind: "cpu", HighMemSupported: true, TierHint: "Free / Pro", CUPerHour: 0.08, CUPerHourHighMem: floatPtr(0.14), CURateNote: "Free tier unbilled; paid/high-mem ~0.08–0.14 CU/h"},
+	}
+}
+
 type Runner struct {
 	store      *config.Store
 	mu         sync.Mutex

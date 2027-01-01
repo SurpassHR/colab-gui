@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,7 +20,21 @@ import (
 	"github.com/xmsthc/colab-gui/backend/internal/sshbus"
 )
 
-var ErrInvalidPath = errors.New("path must stay inside /content")
+var (
+	ErrInvalidPath = errors.New("path must stay inside /content")
+	reFileMode     = regexp.MustCompile(`^[0-7]{3,4}$`)
+)
+
+func ValidateFileMode(mode string) (string, error) {
+	trimmed := strings.TrimSpace(mode)
+	if trimmed == "" {
+		return "", nil
+	}
+	if !reFileMode.MatchString(trimmed) {
+		return "", fmt.Errorf("invalid file mode %q: expected 3 or 4 octal digits (e.g. 0600)", mode)
+	}
+	return trimmed, nil
+}
 
 type Entry struct {
 	Name       string `json:"name"`
@@ -291,6 +306,37 @@ func (s *Service) DownloadStream(ctx context.Context, accountID, sessionName, re
 		_, err := io.WriteString(w, str)
 		return filename, err
 	}
+}
+
+func (s *Service) Chmod(ctx context.Context, accountID, sessionName, remotePath, mode string) error {
+	cleanMode, err := ValidateFileMode(mode)
+	if err != nil {
+		return err
+	}
+	if cleanMode == "" {
+		return nil
+	}
+	clean, err := SanitizeRemotePath(remotePath)
+	if err != nil {
+		return err
+	}
+	if s.bus == nil {
+		return fmt.Errorf("ssh bus unavailable for chmod")
+	}
+	client, err := s.bus.GetClient(ctx, accountID, sessionName)
+	if err != nil {
+		return err
+	}
+	sess, err := client.NewSession()
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	cmd := "sh -c 'chmod " + cleanMode + " \"$1\"' _ " + shellQuote(clean)
+	if _, err := sess.CombinedOutput(cmd); err != nil {
+		return fmt.Errorf("chmod %s %s failed: %w", cleanMode, clean, err)
+	}
+	return nil
 }
 
 func shellQuote(s string) string {

@@ -35,10 +35,11 @@ type ForwardRule struct {
 }
 
 type ForwardReq struct {
-	RemotePort  int    `json:"remotePort"`
-	LocalPort   int    `json:"localPort"`
-	BindAddress string `json:"bindAddress"`
-	Label       string `json:"label"`
+	RemotePort    int    `json:"remotePort"`
+	LocalPort     int    `json:"localPort"`
+	BindAddress   string `json:"bindAddress"`
+	Label         string `json:"label"`
+	ReuseExisting bool   `json:"reuseExisting,omitempty"`
 }
 
 type SessionPorts struct {
@@ -132,6 +133,22 @@ func (m *Manager) Forward(ctx context.Context, accountID, sessionName string, re
 	bind := req.BindAddress
 	if bind != "0.0.0.0" {
 		bind = "127.0.0.1"
+	}
+
+	if req.ReuseExisting {
+		m.mu.Lock()
+		for _, af := range m.forwards {
+			r := af.rule
+			if r.AccountID == accountID &&
+				r.SessionName == sessionName &&
+				r.RemotePort == req.RemotePort &&
+				r.BindAddress == bind &&
+				(req.LocalPort == 0 || r.LocalPort == req.LocalPort) {
+				m.mu.Unlock()
+				return r, nil
+			}
+		}
+		m.mu.Unlock()
 	}
 
 	var ln net.Listener

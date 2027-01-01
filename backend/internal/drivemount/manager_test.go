@@ -82,3 +82,33 @@ echo "Mounted at /content/drive"
 		}
 	}
 }
+
+func TestDriveMountStatusAndAlreadyMounted(t *testing.T) {
+	store, err := config.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.SaveAccount(config.Account{ID: "acc-1", Email: "alice@example.com"})
+	runner := colab.NewRunner(store)
+	events := make(chan Event, 8)
+	mgr := NewManager(runner, store, func(e Event) { events <- e })
+	mgr.SetVerifier(func(ctx context.Context, accountID, sessionName, mountPath string) error {
+		return nil
+	})
+
+	jobID, err := mgr.StartMount(context.Background(), "acc-1", "s1", "/content/drive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, ok := mgr.Status(jobID)
+	if !ok {
+		t.Fatalf("expected status for %s", jobID)
+	}
+	if st.Status != "mounted" || !st.AlreadyMounted || st.MountPath != "/content/drive" {
+		t.Fatalf("unexpected mount status: %+v", st)
+	}
+	latest, ok := mgr.LatestForSession("acc-1", "s1")
+	if !ok || latest.MountJobID != jobID {
+		t.Fatalf("unexpected latest status: ok=%v latest=%+v", ok, latest)
+	}
+}

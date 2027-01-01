@@ -137,6 +137,15 @@ func (s *Server) buildMCPTools() []mcpTool {
 			},
 		},
 		{
+			Name:        "colab_list_accelerators",
+			Description: "List supported Colab accelerators with VRAM, High-RAM support, and approximate CU/h rates.",
+			InputSchema: schemaObject(map[string]any{}),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				return map[string]any{"accelerators": colab.AcceleratorsCatalog()}, nil
+			},
+		},
+		{
 			Name:        "colab_list_sessions",
 			Description: "List Colab sessions for an account, including remote-only assignments.",
 			InputSchema: schemaObject(map[string]any{
@@ -190,7 +199,7 @@ func (s *Server) buildMCPTools() []mcpTool {
 		},
 		{
 			Name:        "colab_stop_session",
-			Description: "Stop a Colab session and release its resources. Requires confirm=true.",
+			Description: "Stop a Colab session and release its resources (sessionName may also be a remote-only endpoint). Requires confirm=true.",
 			InputSchema: acctSessionSchema(map[string]any{"confirm": propBool("Must be true")}),
 			Annotations: destructiveAnnotations(),
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
@@ -455,10 +464,11 @@ func (s *Server) buildMCPTools() []mcpTool {
 			Name:        "colab_forward_port",
 			Description: "Forward a remote Colab port to the local machine. Returns the local URL.",
 			InputSchema: acctSessionSchema(map[string]any{
-				"remotePort":  propInt("Remote port on Colab VM"),
-				"localPort":   propInt("Desired local port (0/omitted picks an available port)"),
-				"bindAddress": propString("127.0.0.1 (default) or 0.0.0.0"),
-				"label":       propString("Optional label"),
+				"remotePort":    propInt("Remote port on Colab VM"),
+				"localPort":     propInt("Desired local port (0/omitted picks an available port)"),
+				"bindAddress":   propString("127.0.0.1 (default) or 0.0.0.0"),
+				"label":         propString("Optional label"),
+				"reuseExisting": propBool("Reuse an existing active forward matching account, session, remotePort, bindAddress, and localPort (when set)"),
 			}, "remotePort"),
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
 				acc, err := argString(args, "accountId", true)
@@ -479,11 +489,16 @@ func (s *Server) buildMCPTools() []mcpTool {
 				localPort, _ := argInt(args, "localPort", 0)
 				bind, _ := argString(args, "bindAddress", false)
 				label, _ := argString(args, "label", false)
+				reuseExisting, err := argBool(args, "reuseExisting", false)
+				if err != nil {
+					return nil, err
+				}
 				rule, err := s.ports.Forward(ctx, acc, name, ports.ForwardReq{
-					RemotePort:  remotePort,
-					LocalPort:   localPort,
-					BindAddress: bind,
-					Label:       label,
+					RemotePort:    remotePort,
+					LocalPort:     localPort,
+					BindAddress:   bind,
+					Label:         label,
+					ReuseExisting: reuseExisting,
 				})
 				if err != nil {
 					return nil, err
@@ -610,6 +625,7 @@ func (s *Server) buildMCPTools() []mcpTool {
 				"path":     propString("Remote file path"),
 				"content":  propString("File content"),
 				"encoding": propString("utf8 (default) or base64"),
+				"mode":     propString("Optional octal file mode (e.g. 0600)"),
 			}, "path", "content"),
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
 				acc, err := argString(args, "accountId", true)
@@ -629,6 +645,14 @@ func (s *Server) buildMCPTools() []mcpTool {
 					return nil, err
 				}
 				encoding, _ := argString(args, "encoding", false)
+				modeRaw, err := argString(args, "mode", false)
+				if err != nil {
+					return nil, err
+				}
+				mode, err := files.ValidateFileMode(modeRaw)
+				if err != nil {
+					return nil, err
+				}
 				var data []byte
 				if strings.EqualFold(encoding, "base64") {
 					data, err = base64.StdEncoding.DecodeString(content)
@@ -656,7 +680,16 @@ func (s *Server) buildMCPTools() []mcpTool {
 				if err := s.files.UploadStream(ctx, acc, name, dir, base, bytes.NewReader(data)); err != nil {
 					return nil, err
 				}
-				return map[string]any{"ok": true, "path": clean, "bytes": len(data)}, nil
+				if mode != "" {
+					if err := s.files.Chmod(ctx, acc, name, clean, mode); err != nil {
+						return nil, err
+					}
+				}
+				res := map[string]any{"ok": true, "path": clean, "bytes": len(data)}
+				if mode != "" {
+					res["mode"] = mode
+				}
+				return res, nil
 			},
 		},
 		{
@@ -772,6 +805,46 @@ func (s *Server) buildMCPTools() []mcpTool {
 					return nil, err
 				}
 				return map[string]string{"mountJobId": jobID}, nil
+			},
+		},
+		{
+			Name:        "colab_get_drive_mount_status",
+			Description: "Get the status of a Google Drive mount job by mountJobId, or the latest mount status for (accountId, sessionName).",
+			InputSchema: schemaObject(map[string]any{
+				"mountJobId":  propString("Mount job id from colab_start_drive_mount"),
+				"accountId":   propString("Colab account id (when mountJobId is omitted)"),
+				"sessionName": propString("Local Colab session name (when mountJobId is omitted)"),
+			}),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				jobID, err := argString(args, "mountJobId", false)
+				if err != nil {
+					return nil, err
+				}
+				if strings.TrimSpace(jobID) != "" {
+					st, ok := s.mounts.Status(jobID)
+					if !ok {
+						return nil, fmt.Errorf("mount job %q not found", jobID)
+					}
+					return st, nil
+				}
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				st, ok := s.mounts.LatestForSession(acc, name)
+				if !ok {
+					return map[string]any{
+						"accountId":   acc,
+						"sessionName": name,
+						"status":      "none",
+					}, nil
+				}
+				return st, nil
 			},
 		},
 		{

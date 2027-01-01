@@ -119,3 +119,58 @@ func TestPortForwardCollisionAndRemoteRefused(t *testing.T) {
 		t.Fatalf("expected 2 dial attempts, got %d", dials.Load())
 	}
 }
+
+func TestPortForwardReuseExisting(t *testing.T) {
+	bus := sshbus.NewBus(nil, nil)
+	m := NewManager(bus, nil, nil)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	localPort := ln.Addr().(*net.TCPAddr).Port
+
+	existing := ForwardRule{
+		ID:          "fwd-existing",
+		AccountID:   "acc-1",
+		SessionName: "s1",
+		RemotePort:  8081,
+		LocalPort:   localPort,
+		BindAddress: "127.0.0.1",
+		Label:       "svc",
+		Status:      "active",
+	}
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.forwards[existing.ID] = &activeForward{rule: existing, listener: ln, cancel: cancel}
+
+	got, err := m.Forward(context.Background(), "acc-1", "s1", ForwardReq{
+		RemotePort:    8081,
+		LocalPort:     localPort,
+		ReuseExisting: true,
+	})
+	if err != nil {
+		t.Fatalf("expected reuse to succeed, got %v", err)
+	}
+	if got.ID != "fwd-existing" {
+		t.Fatalf("expected fwd-existing, got %+v", got)
+	}
+
+	gotAnyLocal, err := m.Forward(context.Background(), "acc-1", "s1", ForwardReq{
+		RemotePort:    8081,
+		ReuseExisting: true,
+	})
+	if err != nil || gotAnyLocal.ID != "fwd-existing" {
+		t.Fatalf("expected reuse with localPort=0, got %+v err=%v", gotAnyLocal, err)
+	}
+
+	_, err = m.Forward(context.Background(), "acc-1", "s1", ForwardReq{
+		RemotePort:    8081,
+		LocalPort:     localPort,
+		ReuseExisting: false,
+	})
+	if !errors.Is(err, ErrPortInUse) {
+		t.Fatalf("expected ErrPortInUse when reuseExisting=false, got %v", err)
+	}
+}

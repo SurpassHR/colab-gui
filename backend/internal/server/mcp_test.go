@@ -102,9 +102,10 @@ func TestMCPInitializeAndToolsList(t *testing.T) {
 		names[m["name"].(string)] = m
 	}
 	for _, want := range []string{
-		"colab_list_accounts", "colab_list_sessions", "colab_create_session",
-		"colab_exec_command", "colab_forward_port", "colab_read_file",
+		"colab_list_accounts", "colab_list_accelerators", "colab_list_sessions", "colab_create_session",
+		"colab_exec_command", "colab_forward_port", "colab_read_file", "colab_write_file",
 		"colab_get_telemetry", "colab_adopt_session", "colab_update_settings",
+		"colab_get_drive_mount_status",
 	} {
 		if _, ok := names[want]; !ok {
 			t.Fatalf("missing tool %s", want)
@@ -216,5 +217,40 @@ func TestMCPReadAndWriteFile(t *testing.T) {
 	result := resp["result"].(map[string]any)
 	if result["isError"] != true {
 		t.Fatalf("expected path validation error, got %v", result)
+	}
+
+	// invalid file mode must fail before writing
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"colab_write_file","arguments":{"accountId":"acc-1","sessionName":"s1","path":"/content/secret","content":"x","mode":"abc"}}}`)
+	result = resp["result"].(map[string]any)
+	if result["isError"] != true || !strings.Contains(result["content"].([]any)[0].(map[string]any)["text"].(string), "invalid file mode") {
+		t.Fatalf("expected invalid mode error, got %v", result)
+	}
+}
+
+func TestMCPAcceleratorsAndDriveMountStatus(t *testing.T) {
+	s, _ := newTestServer(t)
+	code, resp := doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"colab_list_accelerators","arguments":{}}}`)
+	if code != http.StatusOK || resp["error"] != nil {
+		t.Fatalf("list accelerators failed: %v", resp)
+	}
+	res := resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("unexpected error: %v", res)
+	}
+	accels := res["structuredContent"].(map[string]any)["accelerators"].([]any)
+	if len(accels) != 8 {
+		t.Fatalf("expected 8 accelerators, got %d", len(accels))
+	}
+
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"colab_get_drive_mount_status","arguments":{"accountId":"acc-1","sessionName":"s1"}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != false || res["structuredContent"].(map[string]any)["status"] != "none" {
+		t.Fatalf("expected status=none, got %v", res)
+	}
+
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"colab_get_drive_mount_status","arguments":{"mountJobId":"mount-missing"}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != true {
+		t.Fatalf("expected missing job error, got %v", res)
 	}
 }
