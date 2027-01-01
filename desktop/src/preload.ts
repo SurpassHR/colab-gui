@@ -34,4 +34,11 @@ contextBridge.exposeInMainWorld('colabDesktop', {
   },
   confirmQuit: () => ipcRenderer.invoke('colab:confirm-quit'),
   cancelQuit: () => ipcRenderer.invoke('colab:cancel-quit'),
+  onUpdateStatus: (callback: (status: unknown) => void) => {
+    const listener = (_event: unknown, status: unknown) => callback(status);
+    ipcRenderer.on('colab:update-status', listener);
+    return () => ipcRenderer.removeListener('colab:update-status', listener);
+  },
+  downloadUpdate: () => ipcRenderer.invoke('colab:update-download'),
+  installUpdate: () => ipcRenderer.invoke('colab:update-install'),
 });

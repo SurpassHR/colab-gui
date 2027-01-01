@@ -1,4 +1,5 @@
 import type { BackendConfig, BrowserCookie } from '../api/client';
+import type { UpdateStatus } from '../api/types';
 
 export interface AuthWindowResult {
   completed: boolean;
@@ -35,6 +36,9 @@ export interface PlatformBridge {
   onQuitRequested: (callback: () => void) => () => void;
   confirmQuit: () => Promise<void>;
   cancelQuit: () => Promise<void>;
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+  downloadUpdate: () => Promise<boolean>;
+  installUpdate: () => Promise<boolean>;
 }
 
 declare global {
@@ -66,6 +70,9 @@ declare global {
       onQuitRequested: (callback: () => void) => () => void;
       confirmQuit: () => Promise<boolean>;
       cancelQuit: () => Promise<boolean>;
+      onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+      downloadUpdate: () => Promise<boolean>;
+      installUpdate: () => Promise<boolean>;
     };
   }
 }
@@ -108,6 +115,15 @@ const browserFallbackBridge: PlatformBridge = {
   },
   async confirmQuit() {},
   async cancelQuit() {},
+  onUpdateStatus() {
+    return () => {};
+  },
+  async downloadUpdate() {
+    return false;
+  },
+  async installUpdate() {
+    return false;
+  },
 };
 
 export function getPlatformBridge(): PlatformBridge {
@@ -140,6 +156,12 @@ export function getPlatformBridge(): PlatformBridge {
       cancelQuit: async () => {
         if (typeof d.cancelQuit === 'function') await d.cancelQuit();
       },
+      onUpdateStatus: (callback) =>
+        typeof d.onUpdateStatus === 'function' ? d.onUpdateStatus(callback) : () => {},
+      downloadUpdate: async () =>
+        typeof d.downloadUpdate === 'function' ? d.downloadUpdate() : false,
+      installUpdate: async () =>
+        typeof d.installUpdate === 'function' ? d.installUpdate() : false,
     };
   }
   return browserFallbackBridge;

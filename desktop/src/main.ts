@@ -8,6 +8,7 @@ import {
   sanitizeChromeUserAgent,
 } from './authWindow';
 import { type BackendHandle, startLocalBackend } from './backendManager';
+import { setupAutoUpdater } from './updater';
 
 // Enable native Wayland support on Linux (including Niri compositor)
 if (process.platform === 'linux') {
@@ -290,6 +291,8 @@ async function createMainWindow() {
   const devUrl = process.env.COLAB_GUI_DEV_URL;
   if (devUrl) {
     await mainWindow.loadURL(devUrl);
+  } else if (app.isPackaged) {
+    await mainWindow.loadFile(path.join(process.resourcesPath, 'frontend', 'index.html'));
   } else {
     const distHtml = path.resolve(__dirname, '../../frontend/dist/index.html');
     await mainWindow.loadFile(distHtml);
@@ -307,6 +310,18 @@ app.whenReady().then(async () => {
   backend = await startLocalBackend();
   registerIPC();
   await createMainWindow();
+  setupAutoUpdater(
+    () => mainWindow,
+    async () => {
+      allowQuit = true;
+      quitPromptOpen = false;
+      if (backend) {
+        const b = backend;
+        backend = null;
+        await b.stop();
+      }
+    },
+  );
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

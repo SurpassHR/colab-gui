@@ -5,14 +5,84 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "package": "electron-builder --publish never",
     "start": "electron dist/main.js",
     "test": "vitest run"
   },
-  "dependencies": {},
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "electron": "^35.2.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.8.3",
     "vitest": "^3.1.4"
-  }
+  },
+  "build": {
+    "appId": "com.xmsthc.colabgui",
+    "productName": "Colab GUI",
+    "artifactName": "colab-gui-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend/bin/colab-gui-server",
+        "to": "backend/colab-gui-server"
+      },
+      {
+        "from": "../frontend/dist",
+        "to": "frontend"
+      }
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.icns",
+      "category": "public.app-category.developer-tools",
+      "identity": null
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon-512.png",
+      "category": "Development"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "SurpassHR",
+        "repo": "colab-gui"
+      }
+    ]
+  },
+  "description": "Colab GUI desktop workbench",
+  "author": "SurpassHR"
 }

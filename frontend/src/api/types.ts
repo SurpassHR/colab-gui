@@ -129,3 +129,21 @@ export interface ToastMessage {
   detail?: string;
   tone: 'info' | 'success' | 'warning' | 'error';
 }
+
+export type UpdateStatus =
+  | {
+      state: 'available';
+      version: string;
+      releaseName?: string;
+      releaseNotes?: string;
+      releaseDate?: string;
+    }
+  | {
+      state: 'downloading';
+      percent: number;
+      transferred?: number;
+      total?: number;
+    }
+  | { state: 'downloaded'; version: string }
+  | { state: 'not-available'; version?: string }
+  | { state: 'error'; message: string };

@@ -46,3 +46,14 @@ Electron 主进程在 Linux 下自动启用 Wayland 支持（`--ozone-platform-h
 - `frontend/` — React 19 + TypeScript + Vite + Tailwind CSS v4 + Dockview + xterm.js
 - `desktop/` — 轻量 Electron 外壳（本地拉起 Go 后端、按账号隔离浏览器窗口与 Cookie 注入）
 - `docs/superpowers/` — 设计文档与实现计划
+
+## 发布与自动更新
+
+推送形如 `v<version>` 的 Git Tag 会触发 `.github/workflows/release.yml`，在 macOS（x64 / arm64）与 Linux（x64）构建 Electron 安装包、`latest-mac.yml` / `latest-linux.yml` 更新元数据，并自动创建 GitHub Release。
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+已安装的应用启动时会自动检查 GitHub Release（之后每 6 小时检查一次）。检测到新版本后会显示更新提示，点击「立即更新」即可下载并在完成后自动重启安装。macOS 未签名构建更新时可能需要在系统设置中允许打开应用。

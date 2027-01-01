@@ -1,0 +1,105 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: mac
+          - os: ubuntu-latest
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            desktop/pnpm-lock.yaml
+
+      - name: Set version from tag
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cd desktop
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+
+      - name: Build backend
+        shell: bash
+        run: |
+          mkdir -p backend/bin
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            (cd backend && CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o bin/colab-gui-server-amd64 ./cmd/colab-gui-server)
+            (cd backend && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o bin/colab-gui-server-arm64 ./cmd/colab-gui-server)
+            lipo -create backend/bin/colab-gui-server-amd64 backend/bin/colab-gui-server-arm64 -output backend/bin/colab-gui-server
+            rm -f backend/bin/colab-gui-server-amd64 backend/bin/colab-gui-server-arm64
+          else
+            (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/colab-gui-server ./cmd/colab-gui-server)
+          fi
+          chmod +x backend/bin/colab-gui-server
+
+      - name: Build frontend
+        run: |
+          cd frontend
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Build desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd desktop
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm exec electron-builder --${{ matrix.platform }} --publish never
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            desktop/release/*.zip
+            desktop/release/*.dmg
+            desktop/release/*.AppImage
+            desktop/release/latest*.yml
+            desktop/release/*.blockmap
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

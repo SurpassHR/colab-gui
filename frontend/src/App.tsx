@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrandIcon } from './components/BrandIcon';
-import type { FileEntry, PanelKind } from './api/types';
+import type { FileEntry, PanelKind, UpdateStatus } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
 import { getPlatformBridge } from './platform/bridge';
 import { loadSavedLayout, PANEL_META, PANEL_MIN_SIZE, saveLayout } from './layout/presets';
@@ -31,6 +31,7 @@ import { DriveMountModal } from './modals/DriveMountModal';
 import { NewSessionModal } from './modals/NewSessionModal';
 import { SettingsModal } from './modals/SettingsModal';
 import { QuitConfirmModal } from './modals/QuitConfirmModal';
+import { UpdatePrompt } from './components/UpdatePrompt';
 
 const PANEL_KIND_BY_ID: Record<string, PanelKind> = Object.fromEntries(
   (Object.keys(PANEL_META) as PanelKind[]).map((kind) => [PANEL_META[kind].id, kind]),
@@ -129,6 +130,9 @@ function Workbench() {
   const [openPanelKinds, setOpenPanelKinds] = useState<Set<PanelKind>>(new Set());
   const [dockviewReady, setDockviewReady] = useState(false);
   const [quitConfirmOpen, setQuitConfirmOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updateAccepted, setUpdateAccepted] = useState(false);
+  const dismissedUpdateRef = useRef<string | null>(null);
   const isDesktop = getPlatformBridge().isDesktop;
   const isMacDesktop = isDesktop && getPlatformBridge().platform === 'darwin';
   const panelsPopoverRef = useRef<HTMLDivElement>(null);
@@ -360,6 +364,26 @@ function Workbench() {
   }, []);
 
   useEffect(() => {
+    return getPlatformBridge().onUpdateStatus((status) => {
+      if (status.state === 'available') {
+        if (dismissedUpdateRef.current === status.version) return;
+        setUpdateAccepted(false);
+        setUpdateStatus(status);
+        return;
+      }
+      if (status.state === 'downloading' || status.state === 'downloaded' || status.state === 'error') {
+        setUpdateStatus(status);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (updateAccepted && updateStatus?.state === 'downloaded') {
+      void getPlatformBridge().installUpdate();
+    }
+  }, [updateAccepted, updateStatus]);
+
+  useEffect(() => {
     return getPlatformBridge().onCloseActiveTab(() => {
       const api = apiRef.current;
       const active = api?.activePanel;
@@ -586,6 +610,29 @@ function Workbench() {
       />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <QuitConfirmModal open={quitConfirmOpen} onClose={() => setQuitConfirmOpen(false)} />
+
+      <UpdatePrompt
+        status={updateStatus}
+        onUpdate={() => {
+          setUpdateAccepted(true);
+          void getPlatformBridge().downloadUpdate().then((ok) => {
+            if (!ok) setUpdateStatus({ state: 'error', message: '无法开始下载更新' });
+          });
+        }}
+        onRetry={() => {
+          setUpdateAccepted(true);
+          void getPlatformBridge().downloadUpdate().then((ok) => {
+            if (!ok) setUpdateStatus({ state: 'error', message: '无法开始下载更新' });
+          });
+        }}
+        onDismiss={() => {
+          if (updateStatus?.state === 'available') {
+            dismissedUpdateRef.current = updateStatus.version;
+          }
+          setUpdateAccepted(false);
+          setUpdateStatus(null);
+        }}
+      />
 
       {/* Toast stack */}
       {toasts.length > 0 && (

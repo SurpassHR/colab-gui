@@ -8,3 +8,4 @@ backend/bin/
 .env.*
 coverage/
 *.tsbuildinfo
+desktop/release/
