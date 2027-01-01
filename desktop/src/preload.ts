@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld('colabDesktop', {
     ipcRenderer.on('colab:update-status', listener);
     return () => ipcRenderer.removeListener('colab:update-status', listener);
   },
+  getAppVersion: () => ipcRenderer.invoke('colab:get-app-version'),
+  checkForUpdates: () => ipcRenderer.invoke('colab:update-check'),
   downloadUpdate: () => ipcRenderer.invoke('colab:update-download'),
   installUpdate: () => ipcRenderer.invoke('colab:update-install'),
 });

@@ -1,19 +1,66 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Loader2, RefreshCw } from 'lucide-react';
+import type { UpdateCheckResult } from '../api/types';
 import { ModalDialog } from '../components/ModalDialog';
 import { useDemo } from '../demo/mockStore';
+import { getPlatformBridge } from '../platform/bridge';
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+  onCheckUpdates?: () => Promise<UpdateCheckResult>;
 }
 
-export function SettingsModal({ open, onClose }: SettingsModalProps) {
+export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalProps) {
   const { settings, updateSettings } = useDemo();
+  const bridge = getPlatformBridge();
   const [proxyUrl, setProxyUrl] = useState(settings.proxyUrl);
   const [colabBinaryPath, setColabBinaryPath] = useState(settings.colabBinaryPath);
   const [defaultMountPath, setDefaultMountPath] = useState(settings.defaultMountPath);
   const [autoForwardPorts, setAutoForwardPorts] = useState(settings.autoForwardPorts);
   const [authBrowserMode, setAuthBrowserMode] = useState(settings.authBrowserMode);
+  const [appVersion, setAppVersion] = useState('');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [checkFeedback, setCheckFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !bridge.isDesktop) return;
+    let cancelled = false;
+    setCheckFeedback(null);
+    void bridge
+      .getAppVersion()
+      .then((version) => {
+        if (!cancelled) setAppVersion(version);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, bridge.isDesktop]);
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    setCheckFeedback(null);
+    try {
+      const checkFn = onCheckUpdates ?? bridge.checkForUpdates;
+      const res = await checkFn();
+      if (res.status === 'available') {
+        onClose();
+        return;
+      }
+      if (res.status === 'up-to-date') {
+        setCheckFeedback(`已是最新版本${res.currentVersion ? ` (v${res.currentVersion})` : ''}`);
+      } else if (res.status === 'disabled') {
+        setCheckFeedback('开发模式下未启用自动更新');
+      } else {
+        setCheckFeedback(`检查失败：${res.message || '网络异常'}`);
+      }
+    } catch (err) {
+      setCheckFeedback(`检查失败：${err instanceof Error ? err.message : '网络异常'}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,6 +132,36 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             className="h-4 w-4 accent-amber-accent"
           />
         </label>
+
+        {bridge.isDesktop && (
+          <div className="flex items-center justify-between gap-3 rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
+            <div className="min-w-0">
+              <div className="font-medium text-text-primary">应用版本与更新</div>
+              <div className="text-[11px] text-text-muted">
+                {appVersion ? `当前版本 v${appVersion}` : '桌面端应用'}
+                {checkFeedback ? ` · ${checkFeedback}` : ''}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCheckUpdates()}
+              disabled={checkingUpdate}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-raised px-3 text-xs font-medium text-text-primary transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {checkingUpdate ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-accent" />
+                  检查中…
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  检查更新
+                </>
+              )}
+            </button>
+          </div>
+        )}
 
         <div className="flex items-center justify-end gap-2 pt-1">
           <button

@@ -1,15 +1,34 @@
-import { Download, Loader2, RefreshCw, X } from 'lucide-react';
+import { Download, ExternalLink, Loader2, RefreshCw, X } from 'lucide-react';
 import type { UpdateStatus } from '../api/types';
 
 interface UpdatePromptProps {
   status: UpdateStatus | null;
   onUpdate: () => void;
+  onOpenRelease: (url: string) => void;
   onDismiss: () => void;
   onRetry: () => void;
 }
 
-export function UpdatePrompt({ status, onUpdate, onDismiss, onRetry }: UpdatePromptProps) {
+export function UpdatePrompt({
+  status,
+  onUpdate,
+  onOpenRelease,
+  onDismiss,
+  onRetry,
+}: UpdatePromptProps) {
   if (!status || status.state === 'not-available') return null;
+
+  const normalizedReleaseName = status.state === 'available' ? (status.releaseName ?? '').trim() : '';
+  const showReleaseName =
+    status.state === 'available' &&
+    Boolean(normalizedReleaseName) &&
+    normalizedReleaseName !== status.version &&
+    normalizedReleaseName !== `v${status.version}`;
+  const manualDownloadOnly = status.state === 'available' && status.canAutoInstall === false;
+  const releaseUrl =
+    status.state === 'available' && status.releaseUrl
+      ? status.releaseUrl
+      : 'https://github.com/SurpassHR/colab-gui/releases/latest';
 
   return (
     <div className="fixed right-3 top-14 z-40 w-80 max-w-[calc(100vw-24px)] rounded-lg bg-raised p-3 shadow-2xl">
@@ -29,12 +48,17 @@ export function UpdatePrompt({ status, onUpdate, onDismiss, onRetry }: UpdatePro
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          {status.releaseName && (
-            <div className="text-[11px] text-text-secondary">{status.releaseName}</div>
+          {showReleaseName && (
+            <div className="text-[11px] text-text-secondary">{normalizedReleaseName}</div>
           )}
           {status.releaseNotes && (
             <div className="workbench-scroll select-text max-h-28 overflow-y-auto whitespace-pre-wrap rounded-md bg-canvas/70 px-2.5 py-2 text-[11px] leading-relaxed text-text-secondary">
               {status.releaseNotes}
+            </div>
+          )}
+          {manualDownloadOnly && (
+            <div className="text-[11px] text-text-muted">
+              当前 macOS 版本未配置 Apple 签名，请手动下载新版安装包替换。
             </div>
           )}
           <div className="flex items-center justify-end gap-1.5">
@@ -45,14 +69,25 @@ export function UpdatePrompt({ status, onUpdate, onDismiss, onRetry }: UpdatePro
             >
               稍后
             </button>
-            <button
-              type="button"
-              onClick={onUpdate}
-              className="inline-flex h-7 items-center gap-1 rounded-md bg-teal-soft px-2.5 text-[11px] font-medium text-teal-accent transition-colors hover:bg-teal-accent/25"
-            >
-              <Download className="h-3 w-3" />
-              立即更新
-            </button>
+            {manualDownloadOnly ? (
+              <button
+                type="button"
+                onClick={() => onOpenRelease(releaseUrl)}
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-teal-soft px-2.5 text-[11px] font-medium text-teal-accent transition-colors hover:bg-teal-accent/25"
+              >
+                <ExternalLink className="h-3 w-3" />
+                前往下载新版本
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onUpdate}
+                className="inline-flex h-7 items-center gap-1 rounded-md bg-teal-soft px-2.5 text-[11px] font-medium text-teal-accent transition-colors hover:bg-teal-accent/25"
+              >
+                <Download className="h-3 w-3" />
+                立即更新
+              </button>
+            )}
           </div>
         </div>
       )}

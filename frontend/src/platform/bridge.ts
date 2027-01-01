@@ -1,5 +1,5 @@
 import type { BackendConfig, BrowserCookie } from '../api/client';
-import type { UpdateStatus } from '../api/types';
+import type { UpdateCheckResult, UpdateStatus } from '../api/types';
 
 export interface AuthWindowResult {
   completed: boolean;
@@ -37,6 +37,8 @@ export interface PlatformBridge {
   confirmQuit: () => Promise<void>;
   cancelQuit: () => Promise<void>;
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+  getAppVersion: () => Promise<string>;
+  checkForUpdates: () => Promise<UpdateCheckResult>;
   downloadUpdate: () => Promise<boolean>;
   installUpdate: () => Promise<boolean>;
 }
@@ -71,6 +73,8 @@ declare global {
       confirmQuit: () => Promise<boolean>;
       cancelQuit: () => Promise<boolean>;
       onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+      getAppVersion: () => Promise<string>;
+      checkForUpdates: () => Promise<UpdateCheckResult>;
       downloadUpdate: () => Promise<boolean>;
       installUpdate: () => Promise<boolean>;
     };
@@ -118,6 +122,12 @@ const browserFallbackBridge: PlatformBridge = {
   onUpdateStatus() {
     return () => {};
   },
+  async getAppVersion() {
+    return '';
+  },
+  async checkForUpdates() {
+    return { status: 'disabled' };
+  },
   async downloadUpdate() {
     return false;
   },
@@ -158,6 +168,10 @@ export function getPlatformBridge(): PlatformBridge {
       },
       onUpdateStatus: (callback) =>
         typeof d.onUpdateStatus === 'function' ? d.onUpdateStatus(callback) : () => {},
+      getAppVersion: async () =>
+        typeof d.getAppVersion === 'function' ? d.getAppVersion() : '',
+      checkForUpdates: async () =>
+        typeof d.checkForUpdates === 'function' ? d.checkForUpdates() : { status: 'disabled' },
       downloadUpdate: async () =>
         typeof d.downloadUpdate === 'function' ? d.downloadUpdate() : false,
       installUpdate: async () =>

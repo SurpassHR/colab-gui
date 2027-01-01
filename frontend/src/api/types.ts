@@ -130,6 +130,13 @@ export interface ToastMessage {
   tone: 'info' | 'success' | 'warning' | 'error';
 }
 
+export interface UpdateCheckResult {
+  status: 'available' | 'up-to-date' | 'error' | 'disabled';
+  currentVersion?: string;
+  version?: string;
+  message?: string;
+}
+
 export type UpdateStatus =
   | {
       state: 'available';
@@ -137,6 +144,8 @@ export type UpdateStatus =
       releaseName?: string;
       releaseNotes?: string;
       releaseDate?: string;
+      canAutoInstall?: boolean;
+      releaseUrl?: string;
     }
   | {
       state: 'downloading';

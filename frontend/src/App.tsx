@@ -371,7 +371,12 @@ function Workbench() {
         setUpdateStatus(status);
         return;
       }
-      if (status.state === 'downloading' || status.state === 'downloaded' || status.state === 'error') {
+      if (status.state === 'error') {
+        setUpdateAccepted(false);
+        setUpdateStatus(status);
+        return;
+      }
+      if (status.state === 'downloading' || status.state === 'downloaded') {
         setUpdateStatus(status);
       }
     });
@@ -608,7 +613,14 @@ function Workbench() {
         defaultAccountId={newSessionAccountId ?? ''}
         onClose={() => setNewSessionAccountId(null)}
       />
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onCheckUpdates={async () => {
+          dismissedUpdateRef.current = null;
+          return getPlatformBridge().checkForUpdates();
+        }}
+      />
       <QuitConfirmModal open={quitConfirmOpen} onClose={() => setQuitConfirmOpen(false)} />
 
       <UpdatePrompt
@@ -618,6 +630,9 @@ function Workbench() {
           void getPlatformBridge().downloadUpdate().then((ok) => {
             if (!ok) setUpdateStatus({ state: 'error', message: '无法开始下载更新' });
           });
+        }}
+        onOpenRelease={(url) => {
+          void getPlatformBridge().openExternalUrl(url);
         }}
         onRetry={() => {
           setUpdateAccepted(true);
