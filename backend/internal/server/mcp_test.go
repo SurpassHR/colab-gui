@@ -1,15 +1,20 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xmsthc/colab-gui/backend/internal/config"
+	"github.com/xmsthc/colab-gui/backend/internal/sshbus"
 )
 
 func newTestServer(t *testing.T) (*Server, *config.Store) {
@@ -253,4 +258,424 @@ func TestMCPAcceleratorsAndDriveMountStatus(t *testing.T) {
 	if res["isError"] != true {
 		t.Fatalf("expected missing job error, got %v", res)
 	}
+}
+
+func TestMCPTemplateToolsCRUDAndSchema(t *testing.T) {
+	s, _ := newTestServer(t)
+
+	// initialize instructions mention template tools.
+	code, resp := doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`)
+	if code != http.StatusOK || resp["error"] != nil {
+		t.Fatalf("initialize failed: code=%d resp=%v", code, resp)
+	}
+	instructions, _ := resp["result"].(map[string]any)["instructions"].(string)
+	for _, toolName := range []string{
+		"colab_get_template_schema",
+		"colab_list_templates",
+		"colab_get_template",
+		"colab_upsert_template",
+		"colab_deploy_template",
+	} {
+		if !strings.Contains(instructions, toolName) {
+			t.Fatalf("initialize instructions missing %q: %q", toolName, instructions)
+		}
+	}
+
+	// tools/list includes all 10 new tool names with expected annotations.
+	code, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if code != http.StatusOK {
+		t.Fatalf("tools/list code=%d", code)
+	}
+	tools := resp["result"].(map[string]any)["tools"].([]any)
+	byName := map[string]map[string]any{}
+	for _, item := range tools {
+		m := item.(map[string]any)
+		byName[m["name"].(string)] = m
+	}
+	wantReadOnly := []string{
+		"colab_get_template_schema",
+		"colab_list_templates",
+		"colab_get_template",
+		"colab_list_deployments",
+		"colab_get_deployment",
+	}
+	wantWrite := []string{
+		"colab_upsert_template",
+		"colab_deploy_template",
+		"colab_stop_deployment",
+		"colab_save_deployment_snapshot",
+	}
+	for _, name := range wantReadOnly {
+		tool, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing tool %s", name)
+		}
+		ann, _ := tool["annotations"].(map[string]any)
+		if ann["readOnlyHint"] != true {
+			t.Fatalf("expected readOnlyHint=true for %s, got %v", name, ann)
+		}
+	}
+	for _, name := range wantWrite {
+		tool, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing tool %s", name)
+		}
+		ann, _ := tool["annotations"].(map[string]any)
+		if ann["readOnlyHint"] != false || ann["destructiveHint"] != false {
+			t.Fatalf("expected write annotations for %s, got %v", name, ann)
+		}
+	}
+	delTool, ok := byName["colab_delete_template"]
+	if !ok {
+		t.Fatalf("missing tool colab_delete_template")
+	}
+	if delAnn, _ := delTool["annotations"].(map[string]any); delAnn["destructiveHint"] != true {
+		t.Fatalf("expected destructiveHint=true for colab_delete_template, got %v", delAnn)
+	}
+
+	// colab_get_template_schema returns schemaVersion=1.
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"colab_get_template_schema","arguments":{}}}`)
+	res := resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_get_template_schema failed: %v", res)
+	}
+	if res["structuredContent"].(map[string]any)["schemaVersion"] != float64(1) {
+		t.Fatalf("unexpected schema: %v", res["structuredContent"])
+	}
+
+	// colab_list_templates includes comfyui.
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"colab_list_templates","arguments":{}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_list_templates failed: %v", res)
+	}
+	tplList := res["structuredContent"].(map[string]any)["templates"].([]any)
+	foundComfy := false
+	for _, item := range tplList {
+		if item.(map[string]any)["id"] == "comfyui" {
+			foundComfy = true
+			break
+		}
+	}
+	if !foundComfy {
+		t.Fatalf("expected comfyui in templates list: %v", tplList)
+	}
+
+	// colab_get_template("comfyui") succeeds.
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"colab_get_template","arguments":{"templateId":"comfyui"}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_get_template(comfyui) failed: %v", res)
+	}
+	if res["structuredContent"].(map[string]any)["id"] != "comfyui" {
+		t.Fatalf("unexpected template: %v", res["structuredContent"])
+	}
+
+	// colab_upsert_template creates "ai-toolkit".
+	upsertReq := `{
+		"jsonrpc":"2.0","id":6,"method":"tools/call",
+		"params":{
+			"name":"colab_upsert_template",
+			"arguments":{
+				"template":{
+					"schemaVersion":1,
+					"id":"ai-toolkit",
+					"name":"AI Toolkit",
+					"category":"training",
+					"lifecycle":{"runMode":"task","startScript":"echo train"}
+				}
+			}
+		}
+	}`
+	_, resp = doMCP(t, s, "tok", upsertReq)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_upsert_template failed: %v", res)
+	}
+	if res["structuredContent"].(map[string]any)["id"] != "ai-toolkit" {
+		t.Fatalf("unexpected upserted template: %v", res["structuredContent"])
+	}
+
+	// colab_delete_template without confirm=true fails.
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"colab_delete_template","arguments":{"templateId":"ai-toolkit"}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != true || !strings.Contains(res["content"].([]any)[0].(map[string]any)["text"].(string), "confirm=true") {
+		t.Fatalf("expected confirm=true error, got %v", res)
+	}
+
+	// colab_delete_template with confirm=true succeeds.
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"colab_delete_template","arguments":{"templateId":"ai-toolkit","confirm":true}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_delete_template(ai-toolkit) failed: %v", res)
+	}
+
+	// colab_delete_template("comfyui", confirm=true) returns isError=true.
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"colab_delete_template","arguments":{"templateId":"comfyui","confirm":true}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != true {
+		t.Fatalf("expected builtin delete error, got %v", res)
+	}
+
+	// Nil templates store guard returns isError=true.
+	sNil, _ := newTestServer(t)
+	sNil.templates = nil
+	sNil.templatesErr = os.ErrPermission
+	_, resp = doMCP(t, sNil, "tok", `{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"colab_list_templates","arguments":{}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != true || !strings.Contains(res["content"].([]any)[0].(map[string]any)["text"].(string), "template store unavailable") {
+		t.Fatalf("expected template store unavailable error, got %v", res)
+	}
+}
+
+type autoCloseDeploySession struct {
+	*fakeDeploySession
+}
+
+func (s *autoCloseDeploySession) CombinedOutput(cmd string) ([]byte, error) {
+	if strings.Contains(cmd, "py") || strings.Contains(cmd, "fingerprint") {
+		return []byte("py311-cu121\n"), nil
+	}
+	return []byte("ok\n"), nil
+}
+
+type autoCloseDeployClient struct {
+	*fakeDeployClient
+}
+
+func (c *autoCloseDeployClient) NewSession() (sshbus.Session, error) {
+	base := newFakeDeploySession(nil)
+	base.onStart = func(cmd string, out *io.PipeWriter, done chan struct{}) {
+		c.onStart(cmd, out, done)
+		_ = base.Close()
+	}
+	c.mu.Lock()
+	c.sessions = append(c.sessions, base)
+	c.mu.Unlock()
+	return &autoCloseDeploySession{fakeDeploySession: base}, nil
+}
+
+func (c *autoCloseDeployClient) Dial(string, string) (net.Conn, error) {
+	return nil, net.ErrClosed
+}
+
+func TestMCPDeployToolsLifecycleAndIncrementalLogs(t *testing.T) {
+	s, _ := newTestServer(t)
+	t.Cleanup(s.Shutdown)
+
+	fc := &autoCloseDeployClient{
+		fakeDeployClient: newFakeDeployClient(func(cmd string, out *io.PipeWriter, done chan struct{}) {
+			switch {
+			case strings.Contains(cmd, "tail "):
+				_, _ = out.Write([]byte("line-1-你好\nline-2-world\n"))
+				<-done
+			case strings.Contains(cmd, "__COLAB_SNAPSHOT_PATH__="):
+				_, _ = out.Write([]byte("__COLAB_SNAPSHOT_PATH__=/content/drive/MyDrive/snaps/env-py311-cu121.tar.zst\n"))
+			default:
+				_, _ = out.Write([]byte("ok\n"))
+			}
+		}),
+	}
+	s.sshBus.SetDialFunc(func(ctx context.Context, acc, sess string) (sshbus.Client, error) {
+		return fc, nil
+	})
+
+	// Upsert a service template with snapshot enabled and no Drive requirement.
+	_, resp := doMCP(t, s, "tok", `{
+		"jsonrpc":"2.0","id":1,"method":"tools/call",
+		"params":{
+			"name":"colab_upsert_template",
+			"arguments":{
+				"template":{
+					"schemaVersion":1,
+					"id":"svc-mcp",
+					"name":"MCP Service",
+					"category":"inference",
+					"runtime":{"requireDrive":false},
+					"snapshot":{
+						"enabled":true,
+						"autoSaveOnFirstInstall":false,
+						"archiveDir":"/content/drive/MyDrive/snaps",
+						"archivePrefix":"env",
+						"paths":["/content/app"]
+					},
+					"lifecycle":{
+						"runMode":"service",
+						"startScript":"sleep 60"
+					},
+					"healthcheck":{"type":"none"}
+				}
+			}
+		}
+	}`)
+	if resp["result"].(map[string]any)["isError"] != false {
+		t.Fatalf("upsert svc-mcp failed: %v", resp)
+	}
+
+	// colab_deploy_template returns deployId.
+	_, resp = doMCP(t, s, "tok", `{
+		"jsonrpc":"2.0","id":2,"method":"tools/call",
+		"params":{
+			"name":"colab_deploy_template",
+			"arguments":{
+				"accountId":"acc-1",
+				"sessionName":"s1",
+				"templateId":"svc-mcp",
+				"skipSnapshot":true
+			}
+		}
+	}`)
+	res := resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_deploy_template failed: %v", res)
+	}
+	deployID, _ := res["structuredContent"].(map[string]any)["deployId"].(string)
+	if deployID == "" {
+		t.Fatalf("expected deployId, got %v", res["structuredContent"])
+	}
+
+	// colab_list_deployments includes deployId.
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"colab_list_deployments","arguments":{"accountId":"acc-1","sessionName":"s1"}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_list_deployments failed: %v", res)
+	}
+	deps := res["structuredContent"].(map[string]any)["deployments"].([]any)
+	if len(deps) != 1 || deps[0].(map[string]any)["deployId"] != deployID {
+		t.Fatalf("unexpected deployments list: %v", deps)
+	}
+
+	// Wait until service reaches running and logs contain line-2-world.
+	deadline := time.Now().Add(3 * time.Second)
+	var getSC map[string]any
+	for time.Now().Before(deadline) {
+		_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"colab_get_deployment","arguments":{"deployId":"`+deployID+`","logOffset":0}}}`)
+		res = resp["result"].(map[string]any)
+		if res["isError"] != false {
+			t.Fatalf("colab_get_deployment failed: %v", res)
+		}
+		getSC = res["structuredContent"].(map[string]any)
+		depMap := getSC["deployment"].(map[string]any)
+		if depMap["status"] == "running" && strings.Contains(getSC["output"].(string), "line-2-world") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if getSC["deployment"].(map[string]any)["status"] != "running" {
+		t.Fatalf("expected deployment running, got %v", getSC)
+	}
+	fullOut := getSC["output"].(string)
+	if !strings.Contains(fullOut, "line-1-你好") || !strings.Contains(fullOut, "line-2-world") {
+		t.Fatalf("unexpected output: %q", fullOut)
+	}
+
+	// Incremental read with maxLogBytes inside a UTF-8 rune boundary.
+	firstIdx := strings.Index(fullOut, "line-1-你好")
+	maxBytes := firstIdx + len("line-1-") + 1 // splits '你' (3 bytes)
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"colab_get_deployment","arguments":{"deployId":"`+deployID+`","logOffset":0,"maxLogBytes":`+jsonNumber(maxBytes)+`}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_get_deployment truncated failed: %v", res)
+	}
+	truncSC := res["structuredContent"].(map[string]any)
+	if truncSC["truncated"] != true {
+		t.Fatalf("expected truncated=true, got %v", truncSC)
+	}
+	part1 := truncSC["output"].(string)
+	nextOff := int(truncSC["nextOffset"].(float64))
+	if !strings.HasSuffix(part1, "line-1-") {
+		t.Fatalf("expected UTF-8 safe cut before 你, got %q", part1)
+	}
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"colab_get_deployment","arguments":{"deployId":"`+deployID+`","logOffset":`+jsonNumber(nextOff)+`}}}`)
+	part2 := resp["result"].(map[string]any)["structuredContent"].(map[string]any)["output"].(string)
+	if part1+part2 != fullOut {
+		t.Fatalf("incremental read mismatch: got %q + %q, want %q", part1, part2, fullOut)
+	}
+
+	// colab_save_deployment_snapshot succeeds when not busy.
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"colab_save_deployment_snapshot","arguments":{"deployId":"`+deployID+`"}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_save_deployment_snapshot failed: %v", res)
+	}
+	snapPath, _ := res["structuredContent"].(map[string]any)["snapshotPath"].(string)
+	if !strings.Contains(snapPath, "env-py311-cu121.tar.zst") {
+		t.Fatalf("unexpected snapshotPath: %q", snapPath)
+	}
+
+	// colab_stop_deployment stops it.
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"colab_stop_deployment","arguments":{"deployId":"`+deployID+`"}}}`)
+	res = resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("colab_stop_deployment failed: %v", res)
+	}
+	stopDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(stopDeadline) {
+		st, _ := s.deploys.Get(deployID)
+		if st.Status == "stopped" || st.Status == "canceled" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	st, _ := s.deploys.Get(deployID)
+	if st.Status != "stopped" && st.Status != "canceled" {
+		t.Fatalf("expected stopped/canceled after colab_stop_deployment, got %s", st.Status)
+	}
+}
+
+func TestMCPStopSessionCleansUpDeployment(t *testing.T) {
+	s, _ := newTestServer(t)
+	t.Cleanup(s.Shutdown)
+
+	fc := newFakeDeployClient(func(cmd string, out *io.PipeWriter, done chan struct{}) {
+		<-done
+		_ = out.Close()
+	})
+	s.sshBus.SetDialFunc(func(ctx context.Context, acc, sess string) (sshbus.Client, error) {
+		return fc, nil
+	})
+
+	_, resp := doMCP(t, s, "tok", `{
+		"jsonrpc":"2.0","id":1,"method":"tools/call",
+		"params":{
+			"name":"colab_upsert_template",
+			"arguments":{
+				"template":{
+					"schemaVersion":1,
+					"id":"cleanup-task",
+					"name":"Cleanup Task",
+					"lifecycle":{"runMode":"task","startScript":"sleep 60"}
+				}
+			}
+		}
+	}`)
+	if resp["result"].(map[string]any)["isError"] != false {
+		t.Fatalf("upsert cleanup-task failed: %v", resp)
+	}
+
+	_, resp = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"colab_deploy_template","arguments":{"accountId":"acc-1","sessionName":"s1","templateId":"cleanup-task"}}}`)
+	res := resp["result"].(map[string]any)
+	if res["isError"] != false {
+		t.Fatalf("deploy failed: %v", res)
+	}
+	deployID := res["structuredContent"].(map[string]any)["deployId"].(string)
+
+	// Call colab_stop_session with confirm=true.
+	_, _ = doMCP(t, s, "tok", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"colab_stop_session","arguments":{"accountId":"acc-1","sessionName":"s1","confirm":true}}}`)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st, _ := s.deploys.Get(deployID)
+		if st.Status == "canceled" || st.Status == "stopped" || st.Status == "failed" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	st, _ := s.deploys.Get(deployID)
+	t.Fatalf("expected colab_stop_session to clean up deployment, got status=%s", st.Status)
+}
+
+func jsonNumber(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
 }

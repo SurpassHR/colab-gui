@@ -215,7 +215,7 @@ func (s *Server) dispatchMCP(r *http.Request, req rpcRequest) (any, *rpcError) {
 				"name":    "colab-gui",
 				"version": ServerVersion,
 			},
-			"instructions": "Control Colab sessions managed by colab-gui. Pass accountId and sessionName explicitly. Use colab_list_accounts and colab_list_sessions first.",
+			"instructions": "Control Colab sessions managed by colab-gui. Pass accountId and sessionName explicitly. Use colab_list_accounts and colab_list_sessions first. For declarative app templates and deployments, inspect colab_get_template_schema, colab_list_templates, and colab_get_template, create or update specs with colab_upsert_template, and launch them with colab_deploy_template.",
 		}, nil
 	case "ping":
 		return map[string]any{}, nil

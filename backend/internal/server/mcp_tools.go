@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -11,8 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/xmsthc/colab-gui/backend/internal/colab"
+	"github.com/xmsthc/colab-gui/backend/internal/deploy"
 	"github.com/xmsthc/colab-gui/backend/internal/files"
 	"github.com/xmsthc/colab-gui/backend/internal/ports"
+	"github.com/xmsthc/colab-gui/backend/internal/templates"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -214,6 +217,7 @@ func (s *Server) buildMCPTools() []mcpTool {
 				if err := requireConfirm(args); err != nil {
 					return nil, err
 				}
+				s.deploys.CleanupSession(acc, name)
 				s.ports.CleanupSession(acc, name)
 				_ = s.sshBus.CloseSession(acc, name)
 				if err := s.runner.StopSession(ctx, acc, name); err != nil {
@@ -936,6 +940,262 @@ func (s *Server) buildMCPTools() []mcpTool {
 					return nil, err
 				}
 				return s.store.LoadSettings()
+			},
+		},
+		{
+			Name:        "colab_get_template_schema",
+			Description: "Return the self-describing declarative app template JSON schema, placeholders, snapshot rules, and validation constraints.",
+			InputSchema: schemaObject(map[string]any{}),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				return templates.SchemaSpec(), nil
+			},
+		},
+		{
+			Name:        "colab_list_templates",
+			Description: "List all registered declarative app templates.",
+			InputSchema: schemaObject(map[string]any{}),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				if err := s.templateStoreErr(); err != nil {
+					return nil, err
+				}
+				list, err := s.templates.List()
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"templates": list}, nil
+			},
+		},
+		{
+			Name:        "colab_get_template",
+			Description: "Get a declarative app template by templateId (for example, reference the builtin comfyui template).",
+			InputSchema: schemaObject(map[string]any{
+				"templateId": propString("Template id"),
+			}, "templateId"),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				if err := s.templateStoreErr(); err != nil {
+					return nil, err
+				}
+				id, err := argString(args, "templateId", true)
+				if err != nil {
+					return nil, err
+				}
+				return s.templates.Get(id)
+			},
+		},
+		{
+			Name:        "colab_upsert_template",
+			Description: "Validate and create or update a declarative app template.",
+			InputSchema: schemaObject(map[string]any{
+				"template": map[string]any{
+					"type":        "object",
+					"description": "Full template JSON object matching colab_get_template_schema",
+				},
+			}, "template"),
+			Annotations: writeAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				if err := s.templateStoreErr(); err != nil {
+					return nil, err
+				}
+				rawTpl, ok := args["template"]
+				if !ok || rawTpl == nil {
+					return nil, fmt.Errorf("missing required argument %q", "template")
+				}
+				if _, ok := rawTpl.(map[string]any); !ok {
+					return nil, fmt.Errorf("argument %q must be an object", "template")
+				}
+				b, err := json.Marshal(rawTpl)
+				if err != nil {
+					return nil, fmt.Errorf("invalid template object: %w", err)
+				}
+				var tpl templates.Template
+				if err := json.Unmarshal(b, &tpl); err != nil {
+					return nil, fmt.Errorf("invalid template schema: %w", err)
+				}
+				return s.templates.Upsert(tpl)
+			},
+		},
+		{
+			Name:        "colab_delete_template",
+			Description: "Delete a non-builtin app template. Requires confirm=true.",
+			InputSchema: schemaObject(map[string]any{
+				"templateId": propString("Template id"),
+				"confirm":    propBool("Must be true"),
+			}, "templateId"),
+			Annotations: destructiveAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				if err := s.templateStoreErr(); err != nil {
+					return nil, err
+				}
+				id, err := argString(args, "templateId", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := requireConfirm(args); err != nil {
+					return nil, err
+				}
+				if err := s.templates.Delete(id); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_deploy_template",
+			Description: "Start deploying a declarative app template on a Colab session and return its deployId and initial state.",
+			InputSchema: acctSessionSchema(map[string]any{
+				"templateId": propString("Template id to deploy"),
+				"params": map[string]any{
+					"type":        "object",
+					"description": "Optional template parameter overrides keyed by param.key",
+				},
+				"skipSnapshot":    propBool("Skip restoring an existing environment snapshot and run installScript"),
+				"replaceExisting": propBool("Stop any active deployment on this session before starting the new one"),
+			}, "templateId"),
+			Annotations: writeAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				if err := s.templateStoreErr(); err != nil {
+					return nil, err
+				}
+				acc, err := argString(args, "accountId", true)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", true)
+				if err != nil {
+					return nil, err
+				}
+				tplID, err := argString(args, "templateId", true)
+				if err != nil {
+					return nil, err
+				}
+				var params map[string]any
+				if rawParams, ok := args["params"]; ok && rawParams != nil {
+					m, ok := rawParams.(map[string]any)
+					if !ok {
+						return nil, fmt.Errorf("argument %q must be an object", "params")
+					}
+					params = m
+				}
+				skipSnapshot, err := argBool(args, "skipSnapshot", false)
+				if err != nil {
+					return nil, err
+				}
+				replaceExisting, err := argBool(args, "replaceExisting", false)
+				if err != nil {
+					return nil, err
+				}
+				return s.deploys.Start(ctx, acc, name, deploy.DeployReq{
+					TemplateID:      tplID,
+					Params:          params,
+					SkipSnapshot:    skipSnapshot,
+					ReplaceExisting: replaceExisting,
+				})
+			},
+		},
+		{
+			Name:        "colab_list_deployments",
+			Description: "List app template deployments, optionally filtered by accountId and sessionName.",
+			InputSchema: schemaObject(map[string]any{
+				"accountId":   propString("Optional Colab account id filter"),
+				"sessionName": propString("Optional Colab session name filter"),
+			}),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				acc, err := argString(args, "accountId", false)
+				if err != nil {
+					return nil, err
+				}
+				name, err := argString(args, "sessionName", false)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"deployments": s.deploys.List(acc, name)}, nil
+			},
+		},
+		{
+			Name:        "colab_get_deployment",
+			Description: "Get deployment status, forwarded ports, and incremental deployment logs starting from logOffset.",
+			InputSchema: schemaObject(map[string]any{
+				"deployId":    propString("Deployment id from colab_deploy_template"),
+				"logOffset":   propInt("Absolute byte offset from previous read (default 0)"),
+				"maxLogBytes": propInt("Maximum log bytes to return (default 65536, max 262144)"),
+			}, "deployId"),
+			Annotations: readOnlyAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				deployID, err := argString(args, "deployId", true)
+				if err != nil {
+					return nil, err
+				}
+				offset, err := argInt(args, "logOffset", 0)
+				if err != nil {
+					return nil, err
+				}
+				if offset < 0 {
+					offset = 0
+				}
+				maxLogBytes, err := argInt(args, "maxLogBytes", 65536)
+				if err != nil {
+					return nil, err
+				}
+				if maxLogBytes <= 0 {
+					maxLogBytes = 65536
+				}
+				if maxLogBytes > 262144 {
+					maxLogBytes = 262144
+				}
+				dep, ok := s.deploys.Get(deployID)
+				if !ok {
+					return nil, deploy.ErrNotFound
+				}
+				data, next, status, err := s.deploys.ReadLogs(deployID, uint64(offset))
+				if err != nil {
+					return nil, err
+				}
+				var truncated bool
+				data, next, truncated = truncateDeployLogs(data, next, maxLogBytes)
+				return map[string]any{
+					"deployment": dep,
+					"output":     string(data),
+					"nextOffset": next,
+					"status":     status,
+					"truncated":  truncated,
+				}, nil
+			},
+		},
+		{
+			Name:        "colab_stop_deployment",
+			Description: "Cancel an in-progress deployment or stop a running deployed service/task.",
+			InputSchema: schemaObject(map[string]any{
+				"deployId": propString("Deployment id"),
+			}, "deployId"),
+			Annotations: writeAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				deployID, err := argString(args, "deployId", true)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.deploys.Cancel(ctx, deployID); err != nil {
+					return nil, err
+				}
+				return map[string]bool{"ok": true}, nil
+			},
+		},
+		{
+			Name:        "colab_save_deployment_snapshot",
+			Description: "Package and save the current deployment environment snapshot to Google Drive.",
+			InputSchema: schemaObject(map[string]any{
+				"deployId": propString("Deployment id"),
+			}, "deployId"),
+			Annotations: writeAnnotations(),
+			Handler: func(ctx context.Context, args map[string]any) (any, error) {
+				deployID, err := argString(args, "deployId", true)
+				if err != nil {
+					return nil, err
+				}
+				return s.deploys.SaveSnapshot(ctx, deployID)
 			},
 		},
 	}

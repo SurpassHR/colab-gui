@@ -18,16 +18,37 @@ import (
 
 const defaultDeployLogBytes = 64 * 1024
 
-func (s *Server) ensureTemplateStore(w http.ResponseWriter) bool {
+func (s *Server) templateStoreErr() error {
 	if s.templates != nil {
-		return true
+		return nil
 	}
-	msg := "template store unavailable"
 	if s.templatesErr != nil {
-		msg = fmt.Sprintf("template store unavailable: %v", s.templatesErr)
+		return fmt.Errorf("template store unavailable: %w", s.templatesErr)
 	}
-	writeError(w, http.StatusInternalServerError, msg)
-	return false
+	return errors.New("template store unavailable")
+}
+
+func (s *Server) ensureTemplateStore(w http.ResponseWriter) bool {
+	if err := s.templateStoreErr(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return false
+	}
+	return true
+}
+
+func truncateDeployLogs(data []byte, next uint64, maxBytes int) ([]byte, uint64, bool) {
+	if len(data) <= maxBytes {
+		return data, next, false
+	}
+	origLen := len(data)
+	cut := maxBytes
+	for cut > 0 && cut < origLen && !utf8.RuneStart(data[cut]) {
+		cut--
+	}
+	if cut == 0 {
+		cut = maxBytes
+	}
+	return data[:cut], next - uint64(origLen-cut), true
 }
 
 func (s *Server) handleGetTemplateSchema(w http.ResponseWriter, r *http.Request) {
@@ -189,20 +210,8 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	truncated := false
-	if len(data) > maxBytes {
-		origLen := len(data)
-		cut := maxBytes
-		for cut > 0 && cut < origLen && !utf8.RuneStart(data[cut]) {
-			cut--
-		}
-		if cut == 0 {
-			cut = maxBytes
-		}
-		data = data[:cut]
-		truncated = true
-		next -= uint64(origLen - cut)
-	}
+	var truncated bool
+	data, next, truncated = truncateDeployLogs(data, next, maxBytes)
 
 	logsStr := string(data)
 	writeJSON(w, http.StatusOK, struct {
