@@ -429,14 +429,18 @@ function Workbench() {
     (kind: PanelKind) => {
       const api = apiRef.current;
       if (!api) return;
+      const meta = PANEL_META[kind];
+      const existing = api.getPanel(meta.id);
+      if (existing && !closedPanels.has(kind)) {
+        closePanel(kind);
+        return;
+      }
       setClosedPanels((prev) => {
         if (!prev.has(kind)) return prev;
         const next = new Set(prev);
         next.delete(kind);
         return next;
       });
-      const meta = PANEL_META[kind];
-      const existing = api.getPanel(meta.id);
       if (existing) {
         existing.api.setActive();
       } else {
@@ -450,7 +454,7 @@ function Workbench() {
         panel.api.setActive();
       }
     },
-    [],
+    [closePanel, closedPanels],
   );
 
   const handleReady = useCallback((event: DockviewReadyEvent) => {
