@@ -53,6 +53,9 @@ make build
 # 启动桌面端应用
 make dev
 
+# 构建并安装本机应用（macOS 安装到 /Applications/Colab GUI.app）
+make install
+
 # 仅在浏览器中预览前端 Demo（Mock 模式）
 cd frontend && pnpm dev
 ```

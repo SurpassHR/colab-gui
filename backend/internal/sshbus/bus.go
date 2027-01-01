@@ -202,17 +202,33 @@ func (b *Bus) dialColabSSH(ctx context.Context, accountID, sessionName string) (
 		return nil, err
 	}
 	rc, err := startSSHProxy(ctx, bin, args, env, signer)
-	if err != nil && colab.LooksSSHBusy(err.Error()) {
-		forcedArgs := append([]string(nil), args...)
-		for i := range forcedArgs {
-			if forcedArgs[i] == "--identity" {
-				forcedArgs = append(forcedArgs[:i], append([]string{"--force"}, forcedArgs[i:]...)...)
-				break
-			}
-		}
-		return startSSHProxy(ctx, bin, forcedArgs, env, signer)
+	if err == nil || !colab.LooksSSHBusy(err.Error()) {
+		return rc, err
 	}
-	return rc, err
+	forcedArgs := append([]string(nil), args...)
+	for i := range forcedArgs {
+		if forcedArgs[i] == "--identity" {
+			forcedArgs = append(forcedArgs[:i], append([]string{"--force"}, forcedArgs[i:]...)...)
+			break
+		}
+	}
+	backoffs := []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond, 3000 * time.Millisecond}
+	lastErr := err
+	for _, wait := range backoffs {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+		rc, lastErr = startSSHProxy(ctx, bin, forcedArgs, env, signer)
+		if lastErr == nil {
+			return rc, nil
+		}
+		if !colab.LooksSSHBusy(lastErr.Error()) {
+			return nil, lastErr
+		}
+	}
+	return nil, lastErr
 }
 
 func startSSHProxy(ctx context.Context, bin string, args []string, env []string, signer ssh.Signer) (*realClient, error) {

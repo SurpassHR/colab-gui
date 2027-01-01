@@ -8,7 +8,6 @@ import {
 } from 'dockview';
 import {
   Copy,
-  HardDrive,
   Minus,
   PanelTop,
   Settings,
@@ -122,7 +121,6 @@ function Workbench() {
     terminals,
     telemetry,
     createTerminal,
-    startDriveMount,
     toasts,
     settings,
     settingsLoaded,
@@ -328,6 +326,8 @@ function Workbench() {
     const api = apiRef.current;
     const panel = api?.getPanel(PANEL_META.terminal.id);
     if (!panel || !activeAccount || !activeSession) return;
+    const panelParams = panel.params as { terminalId?: string } | undefined;
+    if (settings.showWelcomePage && !panelParams?.terminalId) return;
     const term = [...terminals]
       .reverse()
       .find((t) => t.accountId === activeAccount.id && t.sessionName === activeSession.name);
@@ -337,7 +337,7 @@ function Workbench() {
       sessionName: activeSession.name,
     });
     panel.api.setTitle(`${activeSession.name} · ${settings.terminalShell}`);
-  }, [dockviewReady, settingsLoaded, activeAccount?.id, activeAccount, activeSession?.name, activeSession, terminals, settings.terminalShell]);
+  }, [dockviewReady, settingsLoaded, activeAccount?.id, activeAccount, activeSession?.name, activeSession, terminals, settings.terminalShell, settings.showWelcomePage]);
 
   useEffect(() => {
     if (!dockviewReady || !settingsLoaded || startupAppliedRef.current) return;
@@ -449,7 +449,6 @@ function Workbench() {
         });
         panel.api.setActive();
       }
-      panelsPopoverRef.current?.hidePopover?.();
     },
     [],
   );
@@ -629,18 +628,6 @@ function Workbench() {
         </div>
 
         <div className="app-no-drag flex shrink-0 items-center gap-1.5">
-          {activeAccount && activeSession && (
-            <button
-              type="button"
-              onClick={() => startDriveMount(activeAccount.id, activeSession.name)}
-              aria-label="挂载 Google Drive"
-              title="挂载 Google Drive"
-              className="hidden h-7 w-7 items-center justify-center rounded-md bg-teal-soft text-teal-accent transition-colors hover:bg-teal-accent/25 sm:inline-flex"
-            >
-              <HardDrive className="h-3.5 w-3.5" />
-            </button>
-          )}
-
           {/* Restore / open panels menu */}
           <button
             type="button"
