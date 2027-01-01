@@ -1,0 +1,497 @@
+import { useEffect, useState } from 'react';
+import {
+  Activity,
+  Columns2,
+  Copy,
+  ExternalLink,
+  Folder,
+  HardDrive,
+  PanelLeft,
+  Rocket,
+  RotateCcw,
+  Square,
+  Terminal as TerminalIcon,
+} from 'lucide-react';
+import type { DeploymentInfo, FileEntry } from '../api/types';
+import { useDemo } from '../demo/mockStore';
+import { getPlatformBridge } from '../platform/bridge';
+import { TerminalPanel } from '../panels/TerminalPanel';
+import { DEPLOY_STATUS_LABELS, isTerminalDeploymentStatus } from '../panels/DeployLogPanel';
+import { SessionDrawer, type DrawerTabId } from './SessionDrawer';
+
+function formatRate(kbps: number): string {
+  if (kbps >= 1024) return `${(kbps / 1024).toFixed(1)}M`;
+  return `${Math.round(kbps)}K`;
+}
+
+function levelColor(pct: number, fallback: string): string {
+  if (pct >= 90) return '#f87171';
+  if (pct >= 78) return '#f59e0b';
+  return fallback;
+}
+
+interface SessionWorkspaceProps {
+  accountId: string;
+  sessionName: string;
+  drawerOpen: boolean;
+  drawerTab: DrawerTabId;
+  drawerSide: 'left' | 'right';
+  onDrawerOpenChange: (open: boolean) => void;
+  onDrawerTabChange: (tab: DrawerTabId) => void;
+  onToggleDrawerSide: () => void;
+  onExpandSftp: () => void;
+  onOpenPreview: (entry: FileEntry) => void;
+  onOpenDeployLog: (deploy: DeploymentInfo) => void;
+  onOpenNewSession: (accountId: string) => void;
+}
+
+export function SessionWorkspace({
+  accountId,
+  sessionName,
+  drawerOpen,
+  drawerTab,
+  drawerSide,
+  onDrawerOpenChange,
+  onDrawerTabChange,
+  onToggleDrawerSide,
+  onExpandSftp,
+  onOpenPreview,
+  onOpenDeployLog,
+  onOpenNewSession,
+}: SessionWorkspaceProps) {
+  const {
+    accounts,
+    terminals,
+    deployments,
+    telemetry,
+    createTerminal,
+    startDriveMount,
+    restartKernel,
+    stopSession,
+    adoptSession,
+    cancelDeployment,
+    selectSession,
+    pushToast,
+  } = useDemo();
+
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [creatingTerm, setCreatingTerm] = useState(false);
+  const [primaryTermId, setPrimaryTermId] = useState('');
+  const [secondaryTermId, setSecondaryTermId] = useState('');
+
+  const account = accounts.find((a) => a.id === accountId);
+  const session = account?.sessions.find((s) => s.name === sessionName);
+  const sessionTerminals = terminals.filter(
+    (t) => t.accountId === accountId && t.sessionName === sessionName,
+  );
+  const activeDeploy = deployments.find(
+    (d) =>
+      d.accountId === accountId &&
+      d.sessionName === sessionName &&
+      !isTerminalDeploymentStatus(d.status) &&
+      d.status !== 'running',
+  );
+
+  useEffect(() => {
+    selectSession(accountId, sessionName);
+  }, [accountId, sessionName, selectSession]);
+
+  useEffect(() => {
+    if (sessionTerminals.length === 0) {
+      setPrimaryTermId('');
+      setSecondaryTermId('');
+      return;
+    }
+    if (!primaryTermId || !sessionTerminals.some((t) => t.id === primaryTermId)) {
+      setPrimaryTermId(sessionTerminals[0].id);
+    }
+    if (splitOpen && sessionTerminals.length > 1) {
+      const other = sessionTerminals.find((t) => t.id !== primaryTermId);
+      if (other) setSecondaryTermId(other.id);
+    }
+  }, [primaryTermId, sessionTerminals, splitOpen]);
+
+  const handleOpenTerminal = async (forSplit = false) => {
+    if (creatingTerm || !session || session.remoteOnly) return;
+    setCreatingTerm(true);
+    try {
+      const created = await createTerminal(accountId, sessionName);
+      if (!created) return;
+      if (forSplit) {
+        setSecondaryTermId(created.id);
+        setSplitOpen(true);
+      } else {
+        setPrimaryTermId(created.id);
+      }
+    } finally {
+      setCreatingTerm(false);
+    }
+  };
+
+  const handleToggleSplit = () => {
+    if (splitOpen) {
+      setSplitOpen(false);
+      return;
+    }
+    const existingOther = sessionTerminals.find((t) => t.id !== primaryTermId);
+    if (existingOther) {
+      setSecondaryTermId(existingOther.id);
+      setSplitOpen(true);
+    } else {
+      void handleOpenTerminal(true);
+    }
+  };
+
+  const handleOpenWeb = async () => {
+    if (!account || !session) return;
+    await getPlatformBridge().openColabWeb(
+      account.id,
+      session.webUrl,
+      account.browser,
+      account.browserProfileDirectory,
+    );
+    pushToast({
+      title: `已在账号对应 Chrome Profile 打开 ${session.name}`,
+      detail: '连接至当前 CLI 会话对应的网页版 Colab',
+      tone: 'info',
+    });
+  };
+
+  const memPct = telemetry.memTotalGB > 0 ? (telemetry.memUsedGB / telemetry.memTotalGB) * 100 : 0;
+  const vramPct =
+    telemetry.gpuMemTotalMB > 0 ? (telemetry.gpuMemUsedMB / telemetry.gpuMemTotalMB) * 100 : 0;
+  const diskPct = telemetry.diskTotalGB > 0 ? (telemetry.diskUsedGB / telemetry.diskTotalGB) * 100 : 0;
+  const accelMismatch =
+    Boolean(telemetry.requestedAccelerator) && telemetry.acceleratorMatch === false;
+
+  const drawerNode = drawerOpen ? (
+    <SessionDrawer
+      accountId={accountId}
+      sessionName={sessionName}
+      activeTab={drawerTab}
+      side={drawerSide}
+      splitActive={splitOpen}
+      onTabChange={onDrawerTabChange}
+      onToggleSide={onToggleDrawerSide}
+      onToggleSplit={handleToggleSplit}
+      onClose={() => onDrawerOpenChange(false)}
+      onExpandSftp={onExpandSftp}
+      onOpenPreview={onOpenPreview}
+      onOpenDeployLog={onOpenDeployLog}
+      onOpenNewSession={onOpenNewSession}
+    />
+  ) : null;
+
+  return (
+    <div className="flex min-h-0 flex-1 overflow-hidden bg-canvas text-text-primary">
+      {drawerSide === 'left' && drawerNode}
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Container-aware 36px terminal sub-toolbar with inline telemetry */}
+        <div className="term-toolbar flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[#252c38] bg-panel px-2.5 text-xs">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => onDrawerOpenChange(!drawerOpen)}
+              title={drawerOpen ? '收起侧边栏' : '呼出侧边栏'}
+              aria-label={drawerOpen ? '收起侧边栏' : '呼出侧边栏'}
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors ${
+                drawerOpen
+                  ? 'bg-amber-soft text-amber-accent'
+                  : 'text-text-secondary hover:bg-hover hover:text-text-primary'
+              }`}
+            >
+              <PanelLeft className="h-3.5 w-3.5" />
+            </button>
+            <span className="max-w-[160px] shrink-0 truncate font-mono font-medium text-text-primary">
+              {sessionName}
+            </span>
+            {session && (
+              <span
+                className={`shrink-0 rounded px-1 py-0.5 font-mono text-[10px] ${
+                  accelMismatch ? 'bg-danger-soft text-danger' : 'bg-canvas text-text-secondary'
+                }`}
+                title={
+                  accelMismatch
+                    ? `请求 ${telemetry.requestedAccelerator}，实际分配 ${session.accelerator}`
+                    : session.accelerator
+                }
+              >
+                {session.accelerator}
+                {session.highMem ? '+' : ''}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const target = `${account?.email ?? accountId}/${sessionName}`;
+                navigator.clipboard?.writeText(target).catch(() => {});
+                pushToast({ title: '已复制会话标识', detail: target, tone: 'info' });
+              }}
+              title="复制会话标识"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-text-primary"
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </button>
+
+            <span className="tm-sep mx-1 h-3.5 w-px shrink-0 bg-[#2e3746]" />
+
+            {/* Inline progressive-collapse telemetry strip */}
+            <button
+              type="button"
+              onClick={() => {
+                onDrawerOpenChange(true);
+                onDrawerTabChange('monitor');
+              }}
+              title="点击在侧边栏展开系统监控 HUD"
+              className="tm-full inline-flex min-w-0 items-center gap-2 overflow-hidden rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-text-secondary hover:bg-hover"
+            >
+              <span className="shrink-0">
+                CPU{' '}
+                <strong style={{ color: levelColor(telemetry.cpuPercent, '#e6edf3') }}>
+                  {telemetry.cpuPercent}%
+                </strong>
+              </span>
+              <span className="tm-ram shrink-0">
+                RAM{' '}
+                <strong className="text-text-primary">
+                  {telemetry.memUsedGB}/{telemetry.memTotalGB}G
+                </strong>{' '}
+                ({memPct.toFixed(0)}%)
+              </span>
+              {telemetry.gpuAvailable && (
+                <span className="tm-vram shrink-0">
+                  VRAM{' '}
+                  <strong style={{ color: levelColor(vramPct, '#2dd4bf') }}>
+                    {(telemetry.gpuMemUsedMB / 1024).toFixed(1)}/
+                    {(telemetry.gpuMemTotalMB / 1024).toFixed(0)}G
+                  </strong>
+                </span>
+              )}
+              <span className="tm-disk shrink-0">
+                盘 <strong className="text-text-primary">{diskPct.toFixed(0)}%</strong>
+              </span>
+              <span className="tm-net shrink-0 text-teal-accent">
+                ↓{formatRate(telemetry.colabRxKBps)}
+              </span>
+              <span className="tm-net shrink-0 text-amber-accent">
+                ↑{formatRate(telemetry.colabTxKBps)}
+              </span>
+              <span
+                className={`shrink-0 ${
+                  telemetry.colabLatencyMs >= 250
+                    ? 'text-danger'
+                    : telemetry.colabLatencyMs >= 120
+                      ? 'text-amber-accent'
+                      : 'text-teal-accent'
+                }`}
+              >
+                {telemetry.colabLatencyMs}ms
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onDrawerOpenChange(true);
+                onDrawerTabChange('monitor');
+              }}
+              title="打开系统监控"
+              className="tm-compact shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-text-secondary hover:bg-hover"
+            >
+              <Activity className="h-3 w-3" />
+              <span>{telemetry.cpuPercent}%</span>
+            </button>
+          </div>
+
+          {/* Right action buttons (hard shield against overlap) */}
+          <div className="relative z-10 flex shrink-0 items-center gap-1 bg-panel pl-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (drawerOpen && drawerTab === 'files') onDrawerOpenChange(false);
+                else {
+                  onDrawerOpenChange(true);
+                  onDrawerTabChange('files');
+                }
+              }}
+              title="呼出/收起 SFTP 文件侧边栏"
+              className={`inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] transition-colors ${
+                drawerOpen && drawerTab === 'files'
+                  ? 'bg-amber-soft text-amber-accent'
+                  : 'text-text-secondary hover:bg-hover hover:text-text-primary'
+              }`}
+            >
+              <Folder className="h-3.5 w-3.5" />
+              <span className="tm-sftp-label">SFTP</span>
+            </button>
+            {session && !session.remoteOnly && (
+              <button
+                type="button"
+                onClick={() => startDriveMount(accountId, sessionName)}
+                title={session.driveMounted ? '重新挂载 Google Drive' : '挂载 Google Drive'}
+                className={`inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] transition-colors ${
+                  session.driveMounted
+                    ? 'bg-teal-soft text-teal-accent'
+                    : 'text-text-secondary hover:bg-hover hover:text-text-primary'
+                }`}
+              >
+                <HardDrive className="h-3 w-3" />
+                <span className="tm-drive-label">Drive</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!session || session.remoteOnly}
+              onClick={handleToggleSplit}
+              title="分屏终端"
+              className={`flex h-6 w-6 items-center justify-center rounded transition-colors disabled:opacity-40 ${
+                splitOpen
+                  ? 'bg-amber-soft text-amber-accent'
+                  : 'text-text-secondary hover:bg-hover hover:text-text-primary'
+              }`}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!session}
+              onClick={() => void handleOpenWeb()}
+              title="打开网页版 Colab"
+              className="flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-text-primary disabled:opacity-40"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!session}
+              onClick={() => restartKernel(accountId, sessionName)}
+              title="重启内核"
+              className="flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-amber-accent disabled:opacity-40"
+            >
+              <RotateCcw className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              disabled={!session}
+              onClick={() => stopSession(accountId, sessionName)}
+              title="停止会话"
+              className="flex h-6 w-6 items-center justify-center rounded bg-danger-soft text-danger hover:opacity-85 disabled:opacity-40"
+            >
+              <Square className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        {/* Main Terminal Canvas */}
+        <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#101318]">
+          {!session ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs text-text-muted">
+              <TerminalIcon className="h-8 w-8 opacity-40" />
+              <div>会话 {sessionName} 已停止或不存在</div>
+            </div>
+          ) : activeDeploy && !primaryTermId ? (
+            /* Netcatty-style centered deployment progress card */
+            <div className="flex flex-1 items-center justify-center p-6">
+              <div className="w-full max-w-lg space-y-4 rounded-2xl border border-[#2e3746] bg-panel p-5 shadow-2xl">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-soft text-amber-accent">
+                      <Rocket className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="font-mono text-base font-semibold text-text-primary">
+                        {sessionName}
+                      </div>
+                      <div className="mt-0.5 text-xs text-text-secondary">
+                        {activeDeploy.templateName} ·{' '}
+                        {DEPLOY_STATUS_LABELS[activeDeploy.status] ?? activeDeploy.status}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => onOpenDeployLog(activeDeploy)}
+                      className="rounded-lg border border-[#2e3746] px-2.5 py-1.5 text-text-secondary hover:bg-hover hover:text-text-primary"
+                    >
+                      显示日志
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void cancelDeployment(activeDeploy.deployId)}
+                      className="rounded-lg border border-[#2e3746] px-2.5 py-1.5 text-text-secondary hover:bg-danger-soft hover:text-danger"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
+                  <div className="h-full w-2/3 animate-pulse rounded-full bg-amber-accent" />
+                </div>
+                <div className="flex items-center justify-between text-xs text-text-muted">
+                  <span className="truncate">{activeDeploy.phase || '正在执行部署阶段…'}</span>
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenTerminal(false)}
+                    className="shrink-0 text-amber-accent hover:underline"
+                  >
+                    直接进入终端
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : session.remoteOnly ? (
+            <div className="flex flex-1 items-center justify-center p-6">
+              <div className="w-full max-w-md space-y-3 rounded-2xl border border-[#2e3746] bg-panel p-5 text-center text-xs">
+                <div className="font-mono text-sm font-semibold text-text-primary">
+                  {sessionName}
+                </div>
+                <p className="text-text-secondary">
+                  该会话由外部创建（云端占用），接管后即可打开 SSH 终端、浏览文件与转发端口。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => adoptSession(accountId, session.endpoint ?? sessionName, sessionName)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-accent px-4 font-semibold text-[#111419] hover:opacity-90"
+                >
+                  接管远端会话
+                </button>
+              </div>
+            </div>
+          ) : splitOpen && secondaryTermId ? (
+            <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#252c38] md:grid-cols-2 md:divide-x md:divide-y-0">
+              <div className="min-h-0 min-w-0 overflow-hidden">
+                <TerminalPanel
+                  terminalId={primaryTermId}
+                  onOpenSessionTerminal={(aid, sname) => {
+                    if (aid === accountId && sname === sessionName) void handleOpenTerminal(false);
+                  }}
+                />
+              </div>
+              <div className="min-h-0 min-w-0 overflow-hidden">
+                <TerminalPanel
+                  terminalId={secondaryTermId}
+                  onOpenSessionTerminal={(aid, sname) => {
+                    if (aid === accountId && sname === sessionName) void handleOpenTerminal(true);
+                  }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+              <TerminalPanel
+                terminalId={primaryTermId}
+                onOpenSessionTerminal={(aid, sname) => {
+                  if (aid === accountId && sname === sessionName) void handleOpenTerminal(false);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {drawerSide === 'right' && drawerNode}
+    </div>
+  );
+}

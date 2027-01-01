@@ -243,3 +243,63 @@ dialog.colab-dialog::backdrop {
 .app-no-drag {
   -webkit-app-region: no-drag;
 }
+
+/* Container-aware terminal sub-toolbar (prevents overlap when side drawer narrows pane) */
+.term-toolbar {
+  container-type: inline-size;
+  container-name: termbar;
+}
+.tm-compact {
+  display: none;
+}
+@container termbar (max-width: 860px) {
+  .tm-net,
+  .tm-disk {
+    display: none;
+  }
+}
+@container termbar (max-width: 680px) {
+  .tm-ram,
+  .tm-vram {
+    display: none;
+  }
+}
+@container termbar (max-width: 500px) {
+  .tm-full,
+  .tm-sep {
+    display: none;
+  }
+  .tm-compact {
+    display: inline-flex;
+  }
+}
+@container termbar (max-width: 400px) {
+  .tm-sftp-label,
+  .tm-drive-label {
+    display: none;
+  }
+}
+
+/* Container-aware drawer file table (columns follow drawer width, never viewport width) */
+.drawer-files {
+  container-type: inline-size;
+  container-name: drawerfiles;
+}
+.df-owner {
+  display: none;
+}
+@container drawerfiles (min-width: 450px) {
+  .df-owner {
+    display: table-cell;
+  }
+}
+@container drawerfiles (max-width: 340px) {
+  .df-mtime {
+    display: none;
+  }
+}
+@container drawerfiles (max-width: 280px) {
+  .df-type {
+    display: none;
+  }
+}
