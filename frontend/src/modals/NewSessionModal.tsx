@@ -1,15 +1,19 @@
-import { useEffect, useState } from 'react';
-import { Cpu } from 'lucide-react';
-import type { Accelerator } from '../api/types';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { AlertCircle, Cpu, HardDrive, Loader2, Rocket } from 'lucide-react';
+import type { Accelerator, AppTemplate, DeploymentInfo, TemplateParam } from '../api/types';
 import { ModalDialog } from '../components/ModalDialog';
 import { Select } from '../components/Select';
 import { useDemo } from '../demo/mockStore';
 
-interface NewSessionModalProps {
+export interface NewSessionModalProps {
   open: boolean;
   defaultAccountId: string;
   onClose: () => void;
+  onDeploymentStarted?: (deployment: DeploymentInfo) => void;
 }
+
+type CreationMode = 'blank' | 'template';
+type ParamValues = Record<string, string | boolean>;
 
 const ACCELERATORS: Array<{ id: Accelerator; label: string; rate: string }> = [
   { id: 'CPU', label: 'CPU', rate: '0.07 CU/hr' },
@@ -22,22 +26,240 @@ const ACCELERATORS: Array<{ id: Accelerator; label: string; rate: string }> = [
   { id: 'V6E1', label: 'TPU v6e-1', rate: '6.80 CU/hr' },
 ];
 
-export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionModalProps) {
-  const { accounts, createSession } = useDemo();
+const CATEGORY_LABELS: Record<NonNullable<AppTemplate['category']>, string> = {
+  inference: '推理',
+  training: '训练',
+  dev: '开发',
+  other: '其他',
+};
+
+function buildInitialParamValues(params?: TemplateParam[]): ParamValues {
+  const initial: ParamValues = {};
+  for (const param of params ?? []) {
+    if (param.type === 'secret') {
+      initial[param.key] = '';
+    } else if (param.type === 'boolean') {
+      initial[param.key] = Boolean(param.default);
+    } else if (param.default !== undefined && param.default !== null) {
+      initial[param.key] = String(param.default);
+    } else {
+      initial[param.key] = '';
+    }
+  }
+  return initial;
+}
+
+function suggestSessionName(prefix: string | undefined, existingNames: Set<string>): string {
+  const cleanPrefix = (prefix ?? '').trim();
+  if (!cleanPrefix) return '';
+  for (let i = 1; i <= 99; i += 1) {
+    const candidate = `${cleanPrefix}-${String(i).padStart(2, '0')}`;
+    if (!existingNames.has(candidate)) return candidate;
+  }
+  return `${cleanPrefix}-${Date.now().toString().slice(-4)}`;
+}
+
+function formatPortSummary(template: AppTemplate): string | null {
+  if (!template.ports || template.ports.length === 0) return null;
+  const ports = template.ports.map((p) => p.remotePort).join(', ');
+  return `端口 ${ports}`;
+}
+
+function formatError(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  return String(err);
+}
+
+export function NewSessionModal({
+  open,
+  defaultAccountId,
+  onClose,
+  onDeploymentStarted,
+}: NewSessionModalProps) {
+  const { accounts, templates, createSession, deployTemplate } = useDemo();
+  const fieldIdPrefix = useId();
+  const [mode, setMode] = useState<CreationMode>('blank');
   const [accountId, setAccountId] = useState(defaultAccountId || accounts[0]?.id || '');
   const [name, setName] = useState('');
+  const [nameDirty, setNameDirty] = useState(false);
   const [accelerator, setAccelerator] = useState<Accelerator>('T4');
   const [highMem, setHighMem] = useState(false);
+  const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [paramValues, setParamValues] = useState<ParamValues>({});
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitLabel, setSubmitLabel] = useState('');
+
+  const selectedTemplate = useMemo(() => {
+    if (templates.length === 0) return undefined;
+    return templates.find((t) => t.id === selectedTemplateId) ?? templates[0];
+  }, [templates, selectedTemplateId]);
+
+  const existingSessionNames = useMemo(() => {
+    const acct = accounts.find((a) => a.id === accountId);
+    return new Set((acct?.sessions ?? []).map((s) => s.name));
+  }, [accounts, accountId]);
+
+  const applyTemplateDefaults = useCallback(
+    (tpl: AppTemplate, keepCustomName: boolean) => {
+      setSelectedTemplateId(tpl.id);
+      setAccelerator(tpl.runtime?.accelerator ?? 'T4');
+      setHighMem(Boolean(tpl.runtime?.highMem));
+      setParamValues(buildInitialParamValues(tpl.params));
+      if (!keepCustomName) {
+        const suggested = suggestSessionName(tpl.runtime?.sessionNamePrefix, existingSessionNames);
+        if (suggested) setName(suggested);
+      }
+      setError(null);
+    },
+    [existingSessionNames],
+  );
 
   useEffect(() => {
-    if (open && defaultAccountId) setAccountId(defaultAccountId);
-  }, [open, defaultAccountId]);
+    if (open && defaultAccountId) {
+      setAccountId(defaultAccountId);
+    } else if (open && !accountId && accounts[0]?.id) {
+      setAccountId(accounts[0].id);
+    }
+  }, [open, defaultAccountId, accountId, accounts]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (!open) {
+      setMode('blank');
+      setName('');
+      setNameDirty(false);
+      setAccelerator('T4');
+      setHighMem(false);
+      setSelectedTemplateId('');
+      setParamValues({});
+      setError(null);
+      setSubmitting(false);
+      setSubmitLabel('');
+    }
+  }, [open]);
+
+  const handleModeChange = (nextMode: CreationMode) => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    setError(null);
+    if (nextMode === 'template') {
+      const target = selectedTemplate ?? templates[0];
+      if (target) {
+        applyTemplateDefaults(target, nameDirty);
+      }
+    } else {
+      setParamValues({});
+    }
+  };
+
+  const handleSelectTemplate = (tpl: AppTemplate) => {
+    if (tpl.id === selectedTemplate?.id) return;
+    applyTemplateDefaults(tpl, nameDirty);
+  };
+
+  const handleParamChange = (key: string, value: string | boolean) => {
+    setParamValues((prev) => ({ ...prev, [key]: value }));
+    if (error) setError(null);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!accountId) return;
-    createSession(accountId, name, accelerator, highMem);
-    onClose();
+    if (!accountId || submitting) return;
+
+    if (mode === 'template') {
+      if (!selectedTemplate) {
+        setError('请选择一个应用模板。');
+        return;
+      }
+
+      const deployParams: Record<string, unknown> = {};
+      for (const param of selectedTemplate.params ?? []) {
+        const raw = paramValues[param.key];
+        if (param.type === 'boolean') {
+          deployParams[param.key] = Boolean(raw);
+          continue;
+        }
+        const strVal = typeof raw === 'string' ? raw : '';
+        if (param.type === 'number') {
+          const trimmed = strVal.trim();
+          if (!trimmed) {
+            if (param.required) {
+              setError(`请填写必填参数：${param.label || param.key}`);
+              return;
+            }
+            continue;
+          }
+          const num = Number(trimmed);
+          if (!Number.isFinite(num)) {
+            setError(`参数 ${param.label || param.key} 必须是有效数字`);
+            return;
+          }
+          deployParams[param.key] = num;
+          continue;
+        }
+        if (param.type === 'secret') {
+          if (!strVal.trim()) {
+            if (param.required) {
+              setError(`请填写必填参数：${param.label || param.key}`);
+              return;
+            }
+            continue;
+          }
+          deployParams[param.key] = strVal;
+          continue;
+        }
+        if (!strVal.trim() && param.required) {
+          setError(`请填写必填参数：${param.label || param.key}`);
+          return;
+        }
+        deployParams[param.key] = strVal;
+      }
+
+      setError(null);
+      setSubmitting(true);
+      setSubmitLabel('正在申请会话…');
+      try {
+        const session = await createSession(accountId, name, accelerator, highMem);
+        if (!session) {
+          setError('申请会话失败，请检查账号状态或稍后重试。');
+          return;
+        }
+        setSubmitLabel('正在启动部署…');
+        const deployment = await deployTemplate(accountId, session.name, {
+          templateId: selectedTemplate.id,
+          ...(Object.keys(deployParams).length > 0 ? { params: deployParams } : {}),
+        });
+        if (!deployment) {
+          setError(`会话 ${session.name} 已创建，但启动模板部署失败。`);
+          return;
+        }
+        onDeploymentStarted?.(deployment);
+        onClose();
+      } catch (err) {
+        setError(formatError(err));
+      } finally {
+        setSubmitting(false);
+        setSubmitLabel('');
+      }
+      return;
+    }
+
+    setError(null);
+    setSubmitting(true);
+    setSubmitLabel('正在申请会话…');
+    try {
+      const session = await createSession(accountId, name, accelerator, highMem);
+      if (!session) {
+        setError('申请会话失败，请检查账号状态或稍后重试。');
+        return;
+      }
+      onClose();
+    } catch (err) {
+      setError(formatError(err));
+    } finally {
+      setSubmitting(false);
+      setSubmitLabel('');
+    }
   };
 
   return (
@@ -48,6 +270,99 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div
+          className="grid grid-cols-2 gap-1 rounded-md bg-canvas p-1"
+          role="group"
+          aria-label="创建方式"
+        >
+          <button
+            type="button"
+            aria-pressed={mode === 'blank'}
+            onClick={() => handleModeChange('blank')}
+            className={`h-8 rounded text-xs font-medium transition-colors ${
+              mode === 'blank'
+                ? 'bg-amber-soft text-text-primary'
+                : 'text-text-secondary hover:bg-hover hover:text-text-primary'
+            }`}
+          >
+            空白创建
+          </button>
+          <button
+            type="button"
+            aria-pressed={mode === 'template'}
+            onClick={() => handleModeChange('template')}
+            className={`h-8 rounded text-xs font-medium transition-colors ${
+              mode === 'template'
+                ? 'bg-amber-soft text-text-primary'
+                : 'text-text-secondary hover:bg-hover hover:text-text-primary'
+            }`}
+          >
+            模板创建
+          </button>
+        </div>
+
+        {mode === 'template' && (
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-text-secondary">应用模板</label>
+            {templates.length === 0 ? (
+              <div className="rounded-md bg-canvas px-3 py-3 text-xs text-text-muted">
+                暂无可用模板，请先通过 MCP 创建模板或刷新模板列表。
+              </div>
+            ) : (
+              <div className="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto pr-0.5">
+                {templates.map((tpl) => {
+                  const selected = tpl.id === selectedTemplate?.id;
+                  const categoryLabel = CATEGORY_LABELS[tpl.category ?? 'other'] ?? CATEGORY_LABELS.other;
+                  const portSummary = formatPortSummary(tpl);
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => handleSelectTemplate(tpl)}
+                      className={`rounded-md px-3 py-2.5 text-left transition-colors ${
+                        selected
+                          ? 'bg-amber-soft text-text-primary'
+                          : 'bg-canvas text-text-secondary hover:bg-hover hover:text-text-primary'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-text-primary">{tpl.name}</span>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                          <span className="rounded bg-raised px-1.5 py-0.5 text-text-secondary">
+                            {categoryLabel}
+                          </span>
+                          {tpl.runtime?.accelerator && (
+                            <span className="rounded bg-raised px-1.5 py-0.5 font-mono text-text-secondary">
+                              {tpl.runtime.accelerator}
+                            </span>
+                          )}
+                          {tpl.runtime?.requireDrive && (
+                            <span className="inline-flex items-center gap-1 rounded bg-raised px-1.5 py-0.5 text-amber-accent">
+                              <HardDrive className="h-2.5 w-2.5" />
+                              需要 Drive
+                            </span>
+                          )}
+                          {portSummary && (
+                            <span className="rounded bg-raised px-1.5 py-0.5 font-mono text-text-muted">
+                              {portSummary}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {tpl.description && (
+                        <div className="mt-1 line-clamp-2 text-[11px] text-text-muted">
+                          {tpl.description}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-text-secondary">所属 Google 账号</label>
@@ -67,7 +382,10 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
             <input
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameDirty(true);
+              }}
               placeholder="例如：my-session"
               className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
             />
@@ -83,6 +401,7 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
                 <button
                   key={item.id}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => setAccelerator(item.id)}
                   className={`rounded-md px-2.5 py-2 text-left transition-colors ${
                     selected
@@ -111,20 +430,102 @@ export function NewSessionModal({ open, defaultAccountId, onClose }: NewSessionM
           />
         </label>
 
+        {mode === 'template' && selectedTemplate?.params && selectedTemplate.params.length > 0 && (
+          <div className="space-y-2.5 rounded-md bg-canvas/50 p-3">
+            <div className="text-xs font-medium text-text-secondary">模板参数</div>
+            {selectedTemplate.params.map((param) => {
+              const inputId = `${fieldIdPrefix}-${param.key}`;
+              const labelText = param.label || param.key;
+              if (param.type === 'boolean') {
+                return (
+                  <label
+                    key={param.key}
+                    htmlFor={inputId}
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-md bg-canvas/80 px-3 py-2 text-xs"
+                  >
+                    <div>
+                      <div className="font-medium text-text-primary">
+                        {labelText}
+                        {param.required && <span className="ml-1 text-amber-accent">*</span>}
+                      </div>
+                      {param.description && (
+                        <div className="text-[11px] text-text-muted">{param.description}</div>
+                      )}
+                    </div>
+                    <input
+                      id={inputId}
+                      type="checkbox"
+                      checked={Boolean(paramValues[param.key])}
+                      onChange={(e) => handleParamChange(param.key, e.target.checked)}
+                      className="h-4 w-4 accent-amber-accent"
+                    />
+                  </label>
+                );
+              }
+              return (
+                <div key={param.key} className="space-y-1">
+                  <label htmlFor={inputId} className="block text-xs font-medium text-text-secondary">
+                    {labelText}
+                    {param.required && <span className="ml-1 text-amber-accent">*</span>}
+                  </label>
+                  <input
+                    id={inputId}
+                    type={param.type === 'secret' ? 'password' : param.type === 'number' ? 'number' : 'text'}
+                    autoComplete={param.type === 'secret' ? 'off' : undefined}
+                    value={typeof paramValues[param.key] === 'string' ? (paramValues[param.key] as string) : ''}
+                    onChange={(e) => handleParamChange(param.key, e.target.value)}
+                    placeholder={param.description || param.key}
+                    className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
+                  />
+                  {param.description && (
+                    <div className="text-[11px] text-text-muted">{param.description}</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-md bg-red-500/10 px-3 py-2 text-xs text-red-400"
+          >
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 break-words">{error}</span>
+          </div>
+        )}
+
         <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
-            className="h-8 rounded-md px-3 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+            className="h-8 rounded-md px-3 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
           >
             取消
           </button>
           <button
             type="submit"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-amber-accent px-3.5 text-xs font-semibold text-[#111419] transition-opacity hover:opacity-90"
+            disabled={submitting || (mode === 'template' && !selectedTemplate)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-amber-accent px-3.5 text-xs font-semibold text-[#111419] transition-opacity hover:opacity-90 disabled:opacity-60"
           >
-            <Cpu className="h-3.5 w-3.5" />
-            申请会话
+            {submitting ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {submitLabel || '正在申请会话…'}
+              </>
+            ) : mode === 'template' ? (
+              <>
+                <Rocket className="h-3.5 w-3.5" />
+                申请并部署
+              </>
+            ) : (
+              <>
+                <Cpu className="h-3.5 w-3.5" />
+                申请会话
+              </>
+            )}
           </button>
         </div>
       </form>
