@@ -117,7 +117,9 @@ interface SessionDrawerProps {
   sessionName: string;
   activeTab: DrawerTabId;
   side: 'left' | 'right';
+  width: number;
   splitActive: boolean;
+  onWidthChange: (width: number) => void;
   onTabChange: (tab: DrawerTabId) => void;
   onToggleSide: () => void;
   onToggleSplit: () => void;
@@ -133,7 +135,9 @@ export function SessionDrawer({
   sessionName,
   activeTab,
   side,
+  width,
   splitActive,
+  onWidthChange,
   onTabChange,
   onToggleSide,
   onToggleSplit,
@@ -158,6 +162,8 @@ export function SessionDrawer({
   const [currentPath, setCurrentPath] = useState('/content');
   const [history, setHistory] = useState<string[]>(['/content']);
   const [histIdx, setHistIdx] = useState(0);
+  const histIdxRef = useRef(0);
+  histIdxRef.current = histIdx;
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'list' | 'tree'>('list');
   const [showHidden, setShowHidden] = useState(false);
@@ -165,7 +171,10 @@ export function SessionDrawer({
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'name' | 'mtime' | 'size' | 'type'>('name');
   const [sortAsc, setSortAsc] = useState(true);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragStartRef = useRef<{ x: number; startWidth: number } | null>(null);
 
   const notesKey = `colab-gui:notes:${accountId}::${sessionName}`;
   const [notes, setNotes] = useState<string>(() => {
@@ -202,16 +211,59 @@ export function SessionDrawer({
 
   const navigateTo = (nextPath: string) => {
     setCurrentPath(nextPath);
+    const idx = histIdxRef.current;
     setHistory((prev) => {
-      const sliced = prev.slice(0, histIdx + 1);
+      const sliced = prev.slice(0, idx + 1);
       if (sliced[sliced.length - 1] === nextPath) return sliced;
       const next = [...sliced, nextPath];
-      setHistIdx(next.length - 1);
+      const nextIdx = next.length - 1;
+      histIdxRef.current = nextIdx;
+      setHistIdx(nextIdx);
       return next;
     });
     if (isLiveMode) {
       void loadDir(nextPath);
     }
+  };
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartRef.current = { x: e.clientX, startWidth: width };
+    setIsResizing(true);
+  };
+
+  const handleResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current;
+    if (!start) return;
+    const delta = side === 'left' ? e.clientX - start.x : start.x - e.clientX;
+    const maxAllowed = Math.min(620, Math.max(320, Math.floor(window.innerWidth * 0.55)));
+    const nextWidth = Math.min(maxAllowed, Math.max(280, start.startWidth + delta));
+    onWidthChange(nextWidth);
+  };
+
+  const handleResizePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    dragStartRef.current = null;
+    setIsResizing(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if already released
+    }
+  };
+
+  const handleFileDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+    const raw = Array.from(e.dataTransfer.files);
+    if (raw.length === 0) return;
+    uploadFiles(
+      currentPath,
+      raw.map((f) => ({ name: f.name, size: f.size })),
+      raw,
+    );
   };
 
   const canBack = histIdx > 0;
@@ -318,10 +370,26 @@ export function SessionDrawer({
 
   return (
     <aside
-      className={`flex w-[392px] max-w-[46vw] shrink-0 flex-col overflow-hidden bg-panel ${
+      style={{ width }}
+      className={`relative flex max-w-[55vw] shrink-0 flex-col overflow-hidden bg-panel ${
         side === 'left' ? 'border-r border-[#252c38]' : 'border-l border-[#252c38]'
       }`}
     >
+      {/* Draggable resize handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整侧边栏宽度"
+        title="拖拽调整宽度（双击还原）"
+        onPointerDown={handleResizePointerDown}
+        onPointerMove={handleResizePointerMove}
+        onPointerUp={handleResizePointerUp}
+        onPointerCancel={handleResizePointerUp}
+        onDoubleClick={() => onWidthChange(392)}
+        className={`absolute inset-y-0 z-30 w-1.5 cursor-col-resize transition-colors ${
+          side === 'left' ? '-right-0.5' : '-left-0.5'
+        } ${isResizing ? 'bg-amber-accent/60' : 'hover:bg-amber-accent/40'}`}
+      />
       {/* Row 1: Dual-group Netcatty-matched icon bar */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b border-[#252c38] bg-[#151920] px-1.5">
         <div className="flex items-center gap-0.5 overflow-x-auto workbench-scroll">
@@ -549,43 +617,67 @@ export function SessionDrawer({
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="过滤当前目录文件名…"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                  }
+                }}
+                placeholder="过滤当前目录文件名… (Esc 关闭)"
                 className="h-7 w-full rounded-md bg-canvas px-2.5 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-amber-accent"
               />
             </div>
           )}
 
-          {/* Container-aware file list/tree */}
-          <div className="drawer-files workbench-scroll flex-1 overflow-y-auto">
+          {/* Container-aware file list/tree with OS drag-and-drop upload */}
+          <div
+            className={`drawer-files workbench-scroll relative flex-1 overflow-y-auto ${
+              isDragOver ? 'ring-2 ring-inset ring-amber-accent/70 bg-amber-soft/20' : ''
+            }`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isDragOver) setIsDragOver(true);
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+              setIsDragOver(false);
+            }}
+            onDrop={handleFileDrop}
+          >
+            {isDragOver && (
+              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-canvas/75 text-xs font-medium text-amber-accent">
+                松开上传到 {currentPath}
+              </div>
+            )}
             {viewMode === 'list' ? (
               <table className="w-full table-fixed border-collapse text-left text-xs">
                 <thead className="sticky top-0 z-10 bg-panel">
                   <tr className="border-b border-[#252c38] text-[11px] text-text-muted">
                     <th
                       onClick={() => toggleSort('name')}
-                      className="w-[42%] cursor-pointer whitespace-nowrap px-2.5 py-2 font-medium hover:text-text-primary"
+                      className="df-name cursor-pointer whitespace-nowrap px-2.5 py-2 font-medium hover:text-text-primary"
                     >
                       名称{sortArrow('name')}
                     </th>
                     <th
                       onClick={() => toggleSort('mtime')}
-                      className="df-mtime w-[22%] cursor-pointer whitespace-nowrap px-1.5 py-2 font-medium hover:text-text-primary"
+                      className="df-mtime cursor-pointer whitespace-nowrap px-1.5 py-2 font-medium hover:text-text-primary"
                     >
                       修改时间{sortArrow('mtime')}
                     </th>
                     <th
                       onClick={() => toggleSort('size')}
-                      className="w-[18%] cursor-pointer whitespace-nowrap px-1.5 py-2 text-right font-medium hover:text-text-primary"
+                      className="df-size cursor-pointer whitespace-nowrap px-1.5 py-2 text-right font-medium hover:text-text-primary"
                     >
                       大小{sortArrow('size')}
                     </th>
                     <th
                       onClick={() => toggleSort('type')}
-                      className="df-type w-[18%] cursor-pointer whitespace-nowrap px-1.5 py-2 font-medium hover:text-text-primary"
+                      className="df-type cursor-pointer whitespace-nowrap px-1.5 py-2 font-medium hover:text-text-primary"
                     >
                       类型{sortArrow('type')}
                     </th>
-                    <th className="df-owner w-[56px] whitespace-nowrap px-2 py-2 font-medium">
+                    <th className="df-owner whitespace-nowrap px-2 py-2 font-medium">
                       所有者
                     </th>
                   </tr>

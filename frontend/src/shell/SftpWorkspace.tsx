@@ -125,6 +125,8 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
   const [localEntries, setLocalEntries] = useState<LocalFsEntry[]>([]);
   const [localHistory, setLocalHistory] = useState<string[]>([]);
   const [localHistIdx, setLocalHistIdx] = useState(-1);
+  const localHistIdxRef = useRef(-1);
+  localHistIdxRef.current = localHistIdx;
   const [localSelected, setLocalSelected] = useState<LocalFsEntry | null>(null);
   const [localShowHidden, setLocalShowHidden] = useState(false);
   const [localSearch, setLocalSearch] = useState('');
@@ -136,10 +138,14 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
   const [remotePath, setRemotePath] = useState('/content');
   const [remoteHistory, setRemoteHistory] = useState<string[]>(['/content']);
   const [remoteHistIdx, setRemoteHistIdx] = useState(0);
+  const remoteHistIdxRef = useRef(0);
+  remoteHistIdxRef.current = remoteHistIdx;
   const [remoteSelected, setRemoteSelected] = useState<FileEntry | null>(null);
   const [remoteShowHidden, setRemoteShowHidden] = useState(false);
   const [remoteSearch, setRemoteSearch] = useState('');
   const [remoteSort, setRemoteSort] = useState<{ col: SortCol; asc: boolean }>({ col: 'name', asc: true });
+  const [remoteDragOver, setRemoteDragOver] = useState(false);
+  const draggedLocalRef = useRef<LocalFsEntry | null>(null);
 
   const [transferring, setTransferring] = useState(false);
   const [preview, setPreview] = useState<{
@@ -168,9 +174,12 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
         setLocalEntries(listing.entries);
         setLocalSelected(null);
         if (pushHistory) {
+          const idx = localHistIdxRef.current;
           setLocalHistory((prev) => {
-            const next = [...prev.slice(0, localHistIdx + 1), listing.path];
-            setLocalHistIdx(next.length - 1);
+            const next = [...prev.slice(0, idx + 1), listing.path];
+            const nextIdx = next.length - 1;
+            localHistIdxRef.current = nextIdx;
+            setLocalHistIdx(nextIdx);
             return next;
           });
         }
@@ -181,7 +190,7 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isDesktop, localHistIdx],
+    [isDesktop],
   );
 
   useEffect(() => {
@@ -201,11 +210,14 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
   const navigateRemote = (nextPath: string) => {
     setRemotePath(nextPath);
     setRemoteSelected(null);
+    const idx = remoteHistIdxRef.current;
     setRemoteHistory((prev) => {
-      const sliced = prev.slice(0, remoteHistIdx + 1);
+      const sliced = prev.slice(0, idx + 1);
       if (sliced[sliced.length - 1] === nextPath) return sliced;
       const next = [...sliced, nextPath];
-      setRemoteHistIdx(next.length - 1);
+      const nextIdx = next.length - 1;
+      remoteHistIdxRef.current = nextIdx;
+      setRemoteHistIdx(nextIdx);
       return next;
     });
     if (isLiveMode) void loadDir(nextPath);
@@ -270,9 +282,9 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
     });
   }, [rawRemoteEntries, remoteSearch, remoteShowHidden, remoteSort]);
 
-  const handleUploadSelected = async () => {
-    if (!localSelected || localSelected.type !== 'file') {
-      pushToast({ title: '请先在左侧选择一个本地文件', tone: 'warning' });
+  const uploadLocalEntry = async (entry: LocalFsEntry) => {
+    if (entry.type !== 'file') {
+      pushToast({ title: '暂仅支持上传单个文件', tone: 'warning' });
       return;
     }
     if (!activeAccount || !activeSession) {
@@ -281,7 +293,7 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
     }
     setTransferring(true);
     try {
-      const res = await bridge.readLocalFile(localSelected.path);
+      const res = await bridge.readLocalFile(entry.path);
       const copy = new Uint8Array(res.bytes.byteLength);
       copy.set(res.bytes);
       const file = new File([copy.buffer], res.name);
@@ -289,13 +301,40 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
       pushToast({ title: `已加入上传队列：${res.name}`, detail: remotePath, tone: 'info' });
     } catch (err) {
       pushToast({
-        title: `上传失败：${localSelected.name}`,
+        title: `上传失败：${entry.name}`,
         detail: err instanceof Error ? err.message : String(err),
         tone: 'error',
       });
     } finally {
       setTransferring(false);
     }
+  };
+
+  const handleUploadSelected = async () => {
+    if (!localSelected || localSelected.type !== 'file') {
+      pushToast({ title: '请先在左侧选择一个本地文件', tone: 'warning' });
+      return;
+    }
+    await uploadLocalEntry(localSelected);
+  };
+
+  const handleRemoteDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setRemoteDragOver(false);
+    const localDragged = draggedLocalRef.current;
+    draggedLocalRef.current = null;
+    if (localDragged) {
+      void uploadLocalEntry(localDragged);
+      return;
+    }
+    const raw = Array.from(e.dataTransfer.files);
+    if (raw.length === 0) return;
+    uploadFiles(
+      remotePath,
+      raw.map((f) => ({ name: f.name, size: f.size })),
+      raw,
+    );
   };
 
   const handleDownloadSelected = async () => {
@@ -499,6 +538,9 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
                     type="text"
                     value={localSearch}
                     onChange={(e) => setLocalSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setLocalSearch('');
+                    }}
                     placeholder="过滤"
                     className="h-6 w-28 rounded bg-canvas pl-6 pr-2 text-[11px] text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-amber-accent"
                   />
@@ -558,6 +600,16 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
                         return (
                           <tr
                             key={entry.path}
+                            draggable={!isDir}
+                            onDragStart={(e) => {
+                              if (isDir) return;
+                              draggedLocalRef.current = entry;
+                              e.dataTransfer.effectAllowed = 'copy';
+                              e.dataTransfer.setData('text/plain', entry.path);
+                            }}
+                            onDragEnd={() => {
+                              draggedLocalRef.current = null;
+                            }}
                             onClick={() => setLocalSelected(entry)}
                             onDoubleClick={() => {
                               if (isDir) void loadLocal(entry.path, true);
@@ -759,13 +811,34 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
                 type="text"
                 value={remoteSearch}
                 onChange={(e) => setRemoteSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setRemoteSearch('');
+                }}
                 placeholder="过滤"
                 className="h-6 w-28 rounded bg-canvas pl-6 pr-2 text-[11px] text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-amber-accent"
               />
             </div>
           </div>
 
-          <div className="workbench-scroll flex-1 overflow-y-auto">
+          <div
+            className={`workbench-scroll relative flex-1 overflow-y-auto ${
+              remoteDragOver ? 'ring-2 ring-inset ring-amber-accent/70 bg-amber-soft/15' : ''
+            }`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!remoteDragOver) setRemoteDragOver(true);
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+              setRemoteDragOver(false);
+            }}
+            onDrop={handleRemoteDrop}
+          >
+            {remoteDragOver && (
+              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-canvas/75 text-xs font-medium text-amber-accent">
+                松开上传到 {remotePath}
+              </div>
+            )}
             <table className="w-full table-fixed border-collapse text-left text-xs">
               <thead className="sticky top-0 z-10 bg-panel">
                 <tr className="border-b border-[#252c38] text-[11px] text-text-muted">

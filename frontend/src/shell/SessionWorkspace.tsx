@@ -37,8 +37,10 @@ interface SessionWorkspaceProps {
   drawerOpen: boolean;
   drawerTab: DrawerTabId;
   drawerSide: 'left' | 'right';
+  drawerWidth: number;
   onDrawerOpenChange: (open: boolean) => void;
   onDrawerTabChange: (tab: DrawerTabId) => void;
+  onDrawerWidthChange: (width: number) => void;
   onToggleDrawerSide: () => void;
   onExpandSftp: () => void;
   onOpenPreview: (entry: FileEntry) => void;
@@ -53,8 +55,10 @@ export function SessionWorkspace({
   drawerOpen,
   drawerTab,
   drawerSide,
+  drawerWidth,
   onDrawerOpenChange,
   onDrawerTabChange,
+  onDrawerWidthChange,
   onToggleDrawerSide,
   onExpandSftp,
   onOpenPreview,
@@ -177,7 +181,9 @@ export function SessionWorkspace({
       sessionName={sessionName}
       activeTab={drawerTab}
       side={drawerSide}
+      width={drawerWidth}
       splitActive={splitOpen}
+      onWidthChange={onDrawerWidthChange}
       onTabChange={onDrawerTabChange}
       onToggleSide={onToggleDrawerSide}
       onToggleSplit={handleToggleSplit}

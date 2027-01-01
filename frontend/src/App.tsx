@@ -24,6 +24,7 @@ interface PersistedShellState {
   drawerOpen: boolean;
   drawerTab: DrawerTabId;
   drawerSide: 'left' | 'right';
+  drawerWidth: number;
 }
 
 function loadShellState(): PersistedShellState {
@@ -32,16 +33,19 @@ function loadShellState(): PersistedShellState {
     drawerOpen: true,
     drawerTab: 'files',
     drawerSide: 'left',
+    drawerWidth: 392,
   };
   try {
     const raw = window.localStorage.getItem(SHELL_STATE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedShellState>;
+    const rawWidth = typeof parsed.drawerWidth === 'number' ? parsed.drawerWidth : 392;
     return {
       openSessionTabs: Array.isArray(parsed.openSessionTabs) ? parsed.openSessionTabs : [],
       drawerOpen: typeof parsed.drawerOpen === 'boolean' ? parsed.drawerOpen : true,
       drawerTab: parsed.drawerTab ?? 'files',
       drawerSide: parsed.drawerSide === 'right' ? 'right' : 'left',
+      drawerWidth: Math.min(620, Math.max(280, rawWidth)),
     };
   } catch {
     return fallback;
@@ -85,6 +89,7 @@ function Workbench() {
   const [drawerOpen, setDrawerOpen] = useState(initialShell.drawerOpen);
   const [drawerTab, setDrawerTab] = useState<DrawerTabId>(initialShell.drawerTab);
   const [drawerSide, setDrawerSide] = useState<'left' | 'right'>(initialShell.drawerSide);
+  const [drawerWidth, setDrawerWidth] = useState<number>(initialShell.drawerWidth);
 
   const [sftpPreview, setSftpPreview] = useState<{
     entry: FileEntry;
@@ -101,8 +106,8 @@ function Workbench() {
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
 
   useEffect(() => {
-    saveShellState({ openSessionTabs, drawerOpen, drawerTab, drawerSide });
-  }, [openSessionTabs, drawerOpen, drawerTab, drawerSide]);
+    saveShellState({ openSessionTabs, drawerOpen, drawerTab, drawerSide, drawerWidth });
+  }, [openSessionTabs, drawerOpen, drawerTab, drawerSide, drawerWidth]);
 
   const openSessionTab = useCallback(
     (accountId: string, sessionName: string) => {
@@ -163,7 +168,7 @@ function Workbench() {
   useEffect(() => {
     return getPlatformBridge().onQuitRequested(() => {
       if (!hasRunningSessions) {
-        saveShellState({ openSessionTabs, drawerOpen, drawerTab, drawerSide });
+        saveShellState({ openSessionTabs, drawerOpen, drawerTab, drawerSide, drawerWidth });
         flushPersistedState();
         setQuitConfirmOpen(false);
         void getPlatformBridge().confirmQuit();
@@ -171,7 +176,15 @@ function Workbench() {
       }
       setQuitConfirmOpen(true);
     });
-  }, [hasRunningSessions, flushPersistedState, openSessionTabs, drawerOpen, drawerTab, drawerSide]);
+  }, [
+    hasRunningSessions,
+    flushPersistedState,
+    openSessionTabs,
+    drawerOpen,
+    drawerTab,
+    drawerSide,
+    drawerWidth,
+  ]);
 
   useEffect(() => {
     return getPlatformBridge().onUpdateStatus((status) => {
@@ -289,8 +302,10 @@ function Workbench() {
                 drawerOpen={drawerOpen}
                 drawerTab={drawerTab}
                 drawerSide={drawerSide}
+                drawerWidth={drawerWidth}
                 onDrawerOpenChange={setDrawerOpen}
                 onDrawerTabChange={setDrawerTab}
+                onDrawerWidthChange={setDrawerWidth}
                 onToggleDrawerSide={() => setDrawerSide((s) => (s === 'left' ? 'right' : 'left'))}
                 onExpandSftp={() => setActiveTab({ kind: 'sftp' })}
                 onOpenPreview={openFilePreview}
@@ -338,7 +353,7 @@ function Workbench() {
         open={quitConfirmOpen}
         onClose={() => setQuitConfirmOpen(false)}
         onBeforeQuit={() => {
-          saveShellState({ openSessionTabs, drawerOpen, drawerTab, drawerSide });
+          saveShellState({ openSessionTabs, drawerOpen, drawerTab, drawerSide, drawerWidth });
         }}
       />
 

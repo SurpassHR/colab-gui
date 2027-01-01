@@ -285,20 +285,60 @@ dialog.colab-dialog::backdrop {
   container-type: inline-size;
   container-name: drawerfiles;
 }
+.df-name {
+  width: 42%;
+}
+.df-mtime {
+  width: 22%;
+}
+.df-size {
+  width: 18%;
+}
+.df-type {
+  width: 18%;
+}
 .df-owner {
   display: none;
+  width: 13%;
 }
 @container drawerfiles (min-width: 450px) {
+  .df-name {
+    width: 36%;
+  }
+  .df-mtime {
+    width: 20%;
+  }
+  .df-size {
+    width: 16%;
+  }
+  .df-type {
+    width: 15%;
+  }
   .df-owner {
     display: table-cell;
   }
 }
 @container drawerfiles (max-width: 340px) {
+  .df-name {
+    width: 56%;
+  }
+  .df-size {
+    width: 22%;
+  }
+  .df-type {
+    width: 22%;
+  }
   .df-mtime {
     display: none;
   }
 }
 @container drawerfiles (max-width: 280px) {
+  .df-name {
+    width: 72%;
+  }
+  .df-size {
+    width: 28%;
+  }
   .df-type {
     display: none;
   }
