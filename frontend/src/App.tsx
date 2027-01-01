@@ -19,7 +19,13 @@ import type { DeploymentInfo, FileEntry, PanelKind, UpdateStatus } from './api/t
 import { DemoProvider, useDemo } from './demo/mockStore';
 import { loadClosedPanels, saveClosedPanels } from './demo/stateSnapshot';
 import { getPlatformBridge } from './platform/bridge';
-import { applyPreset, loadSavedLayout, PANEL_META, PANEL_MIN_SIZE, saveLayout } from './layout/presets';
+import {
+  loadSavedLayout,
+  PANEL_META,
+  PANEL_MIN_SIZE,
+  resetTerminalPanelsToWelcome,
+  saveLayout,
+} from './layout/presets';
 import { AccountsPanel } from './panels/AccountsPanel';
 import { DeployLogPanel } from './panels/DeployLogPanel';
 import { FilePreviewPanel } from './panels/FilePreviewPanel';
@@ -137,15 +143,12 @@ function Workbench() {
   const saveTimerRef = useRef<number | null>(null);
   const terminalsRef = useRef(terminals);
   terminalsRef.current = terminals;
-  const settingsLoadedRef = useRef(settingsLoaded);
-  settingsLoadedRef.current = settingsLoaded;
-  const hasCachedSettingsRef = useRef(hasCachedSettings);
-  hasCachedSettingsRef.current = hasCachedSettings;
   const initialLayoutKindRef = useRef<'welcome' | 'saved' | null>(null);
   const reconciledSettingsRef = useRef(false);
   const openingSessionsRef = useRef<Set<string>>(new Set());
   const dismissedTerminalIdsRef = useRef<Set<string>>(new Set());
   const startupAppliedRef = useRef(false);
+  const suppressSaveRef = useRef(false);
   const pendingRestorePanelsRef = useRef<Map<string, { accountId: string; sessionName: string }>>(
     new Map(),
   );
@@ -451,13 +454,20 @@ function Workbench() {
     const api = apiRef.current;
     if (!api) return;
     startupAppliedRef.current = true;
-    if (hasCachedSettings && settings.showWelcomePage) {
-      applyPreset(api);
-      initialLayoutKindRef.current = 'welcome';
-      return;
+    suppressSaveRef.current = true;
+    try {
+      loadSavedLayout(api, window.localStorage);
+      if (hasCachedSettings && settings.showWelcomePage) {
+        resetTerminalPanelsToWelcome(api);
+        initialLayoutKindRef.current = 'welcome';
+        return;
+      }
+      initialLayoutKindRef.current = 'saved';
+    } finally {
+      window.setTimeout(() => {
+        suppressSaveRef.current = false;
+      }, 0);
     }
-    loadSavedLayout(api, window.localStorage);
-    initialLayoutKindRef.current = 'saved';
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dockviewReady]);
 
@@ -469,8 +479,15 @@ function Workbench() {
     if (!reconciledSettingsRef.current) {
       reconciledSettingsRef.current = true;
       if (!hasCachedSettings && settings.showWelcomePage && initialLayoutKindRef.current === 'saved') {
-        applyPreset(api);
-        initialLayoutKindRef.current = 'welcome';
+        suppressSaveRef.current = true;
+        try {
+          resetTerminalPanelsToWelcome(api);
+          initialLayoutKindRef.current = 'welcome';
+        } finally {
+          window.setTimeout(() => {
+            suppressSaveRef.current = false;
+          }, 0);
+        }
         return;
       }
     }
@@ -571,12 +588,29 @@ function Workbench() {
     });
 
     event.api.onDidLayoutChange(() => {
-      if (!settingsLoadedRef.current && !hasCachedSettingsRef.current) return;
+      if (!startupAppliedRef.current || suppressSaveRef.current) return;
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
         if (apiRef.current) saveLayout(apiRef.current);
       }, 300);
     });
+  }, []);
+
+  useEffect(() => {
+    const flushLayout = () => {
+      if (!startupAppliedRef.current || suppressSaveRef.current || !apiRef.current) return;
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      saveLayout(apiRef.current);
+    };
+    window.addEventListener('pagehide', flushLayout);
+    window.addEventListener('beforeunload', flushLayout);
+    return () => {
+      window.removeEventListener('pagehide', flushLayout);
+      window.removeEventListener('beforeunload', flushLayout);
+    };
   }, []);
 
   useEffect(() => {

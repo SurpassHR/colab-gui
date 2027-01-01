@@ -1,6 +1,12 @@
 import { describe, expect, test, vi } from 'vitest';
 import type { DockviewApi } from 'dockview';
-import { applyPreset, LAYOUT_STORAGE_KEY, loadSavedLayout } from './presets';
+import {
+  applyPreset,
+  LAYOUT_STORAGE_KEY,
+  loadSavedLayout,
+  PANEL_META,
+  resetTerminalPanelsToWelcome,
+} from './presets';
 
 function makeFakeApi() {
   const panels: Array<{
@@ -82,5 +88,40 @@ describe('Dockview presets', () => {
         expect(panel.minimumHeight).toBeUndefined();
       }
     }
+  });
+
+  test('resetTerminalPanelsToWelcome preserves layout while resetting terminals to welcome state', () => {
+    const updateParameters = vi.fn();
+    const setTitle = vi.fn();
+    const removePanel = vi.fn();
+    const panels = [
+      {
+        id: PANEL_META.accounts.id,
+        view: { contentComponent: 'accounts' },
+        api: { updateParameters: vi.fn(), setTitle: vi.fn() },
+      },
+      {
+        id: PANEL_META.terminal.id,
+        view: { contentComponent: 'terminal' },
+        api: { updateParameters, setTitle },
+      },
+      {
+        id: 'panel-terminal-2',
+        view: { contentComponent: 'terminal' },
+        api: { updateParameters: vi.fn(), setTitle: vi.fn() },
+      },
+    ];
+    const api = { panels, removePanel } as unknown as DockviewApi;
+
+    resetTerminalPanelsToWelcome(api);
+
+    expect(updateParameters).toHaveBeenCalledWith({
+      terminalId: '',
+      accountId: undefined,
+      sessionName: undefined,
+    });
+    expect(setTitle).toHaveBeenCalledWith(PANEL_META.terminal.title);
+    expect(removePanel).toHaveBeenCalledTimes(1);
+    expect(removePanel).toHaveBeenCalledWith(panels[2]);
   });
 });

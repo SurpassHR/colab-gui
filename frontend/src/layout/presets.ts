@@ -79,6 +79,30 @@ export function saveLayout(api: DockviewApi, storage: Storage = window.localStor
   }
 }
 
+export function resetTerminalPanelsToWelcome(api: DockviewApi): void {
+  const terminalPanels = api.panels.filter(
+    (panel) => panel.view.contentComponent === 'terminal',
+  );
+  if (terminalPanels.length === 0) return;
+
+  const primary =
+    terminalPanels.find((panel) => panel.id === PANEL_META.terminal.id) ??
+    terminalPanels[0];
+
+  primary.api.updateParameters({
+    terminalId: '',
+    accountId: undefined,
+    sessionName: undefined,
+  });
+  primary.api.setTitle(PANEL_META.terminal.title);
+
+  for (const panel of terminalPanels) {
+    if (panel.id !== primary.id) {
+      api.removePanel(panel);
+    }
+  }
+}
+
 export function loadSavedLayout(
   api: DockviewApi,
   storage: Storage = window.localStorage,
