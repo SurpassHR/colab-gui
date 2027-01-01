@@ -23,20 +23,24 @@
     "appId": "com.xmsthc.colabgui",
     "productName": "Colab GUI",
     "artifactName": "colab-gui-${version}-${os}-${arch}.${ext}",
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US",
+      "zh-CN"
+    ],
+    "afterPack": "./scripts/afterPack.cjs",
     "directories": {
       "output": "release",
       "buildResources": "assets"
     },
     "files": [
       "dist/**/*",
-      "assets/**/*",
-      "package.json"
+      "assets/icon-256.png",
+      "package.json",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/js-yaml/dist/**"
     ],
     "extraResources": [
-      {
-        "from": "../backend/bin",
-        "to": "backend"
-      },
       {
         "from": "../frontend/dist",
         "to": "frontend"

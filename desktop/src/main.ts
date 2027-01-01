@@ -32,9 +32,13 @@ function requestQuitPrompt() {
 function getAppIconPath(): string | undefined {
   const candidates =
     process.platform === 'darwin'
-      ? [path.resolve(__dirname, '../assets/icon.png')]
+      ? [
+          path.resolve(__dirname, '../assets/icon.png'),
+          path.resolve(__dirname, '../assets/icon-256.png'),
+        ]
       : [
           path.resolve(__dirname, '../assets/icon-512.png'),
+          path.resolve(__dirname, '../assets/icon-256.png'),
           path.resolve(__dirname, '../assets/icon.png'),
         ];
   return candidates.find((p) => fs.existsSync(p));
@@ -304,7 +308,7 @@ app.whenReady().then(async () => {
     app.setAppUserModelId('com.xmsthc.colabgui');
   }
   await session.defaultSession.setProxy({ mode: 'direct' });
-  if (process.platform === 'darwin' && app.dock) {
+  if (process.platform === 'darwin' && app.dock && !app.isPackaged) {
     const appIconPath = getAppIconPath();
     if (appIconPath) {
       app.dock.setIcon(nativeImage.createFromPath(appIconPath));

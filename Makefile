@@ -14,7 +14,7 @@ test-desktop:
 build: build-backend build-frontend build-desktop
 
 build-backend:
-	cd backend && go build -o bin/colab-gui-server ./cmd/colab-gui-server
+	cd backend && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/colab-gui-server ./cmd/colab-gui-server
 
 build-frontend:
 	cd frontend && pnpm build

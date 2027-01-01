@@ -52,16 +52,17 @@ jobs:
         run: |
           mkdir -p backend/bin
           if [ "${{ runner.os }}" = "macOS" ]; then
-            (cd backend && CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o bin/colab-gui-server-amd64 ./cmd/colab-gui-server)
-            (cd backend && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o bin/colab-gui-server-arm64 ./cmd/colab-gui-server)
-            lipo -create backend/bin/colab-gui-server-amd64 backend/bin/colab-gui-server-arm64 -output backend/bin/colab-gui-server
-            rm -f backend/bin/colab-gui-server-amd64 backend/bin/colab-gui-server-arm64
-            chmod +x backend/bin/colab-gui-server
+            mkdir -p backend/bin/mac-x64 backend/bin/mac-arm64
+            (cd backend && CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/mac-x64/colab-gui-server ./cmd/colab-gui-server)
+            (cd backend && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o bin/mac-arm64/colab-gui-server ./cmd/colab-gui-server)
+            chmod +x backend/bin/mac-x64/colab-gui-server backend/bin/mac-arm64/colab-gui-server
           elif [ "${{ runner.os }}" = "Windows" ]; then
-            (cd backend && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o bin/colab-gui-server.exe ./cmd/colab-gui-server)
+            mkdir -p backend/bin/win-x64
+            (cd backend && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/win-x64/colab-gui-server.exe ./cmd/colab-gui-server)
           else
-            (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/colab-gui-server ./cmd/colab-gui-server)
-            chmod +x backend/bin/colab-gui-server
+            mkdir -p backend/bin/linux-x64
+            (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/linux-x64/colab-gui-server ./cmd/colab-gui-server)
+            chmod +x backend/bin/linux-x64/colab-gui-server
           fi
 
       - name: Build frontend
