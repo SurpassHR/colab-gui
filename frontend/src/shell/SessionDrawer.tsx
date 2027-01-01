@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -16,9 +17,9 @@ import {
   List,
   ListTree,
   Maximize2,
-  PanelLeft,
   RefreshCw,
   Rocket,
+  Rows2,
   Search,
   Terminal,
   Upload,
@@ -32,6 +33,7 @@ import { DEPLOY_STATUS_LABELS, isTerminalDeploymentStatus } from '../panels/Depl
 import { FileTypeBadge, findDirEntries, formatBytes, getFileTypeMeta } from './fileMeta';
 
 export type DrawerTabId = 'files' | 'ports' | 'deploy' | 'history' | 'monitor' | 'notes';
+export type TerminalSplitMode = 'none' | 'horizontal' | 'vertical';
 
 interface SessionDrawerProps {
   accountId: string;
@@ -39,11 +41,11 @@ interface SessionDrawerProps {
   activeTab: DrawerTabId;
   side: 'left' | 'right';
   width: number;
-  splitActive: boolean;
+  splitMode: TerminalSplitMode;
   onWidthChange: (width: number) => void;
   onTabChange: (tab: DrawerTabId) => void;
   onToggleSide: () => void;
-  onToggleSplit: () => void;
+  onSelectSplitMode: (mode: TerminalSplitMode) => void;
   onClose: () => void;
   onExpandSftp: () => void;
   onSyncFromTerminal?: () => void;
@@ -60,11 +62,11 @@ export function SessionDrawer({
   activeTab,
   side,
   width,
-  splitActive,
+  splitMode,
   onWidthChange,
   onTabChange,
   onToggleSide,
-  onToggleSplit,
+  onSelectSplitMode,
   onClose,
   onExpandSftp,
   onSyncFromTerminal,
@@ -371,11 +373,11 @@ export function SessionDrawer({
           </button>
           <button
             type="button"
-            onClick={onToggleSplit}
-            title="终端分屏"
-            aria-label="终端分屏"
+            onClick={() => onSelectSplitMode(splitMode === 'horizontal' ? 'none' : 'horizontal')}
+            title="左右分屏"
+            aria-label="左右分屏"
             className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
-              splitActive
+              splitMode === 'horizontal'
                 ? 'bg-amber-soft text-amber-accent'
                 : 'hover:bg-hover hover:text-text-primary'
             }`}
@@ -384,12 +386,25 @@ export function SessionDrawer({
           </button>
           <button
             type="button"
+            onClick={() => onSelectSplitMode(splitMode === 'vertical' ? 'none' : 'vertical')}
+            title="上下分屏"
+            aria-label="上下分屏"
+            className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
+              splitMode === 'vertical'
+                ? 'bg-amber-soft text-amber-accent'
+                : 'hover:bg-hover hover:text-text-primary'
+            }`}
+          >
+            <Rows2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={onToggleSide}
             title={`切换停靠到${side === 'left' ? '右侧' : '左侧'}`}
             aria-label="切换侧边栏停靠方向"
             className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
           >
-            <PanelLeft className="h-3.5 w-3.5" />
+            <ArrowLeftRight className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"

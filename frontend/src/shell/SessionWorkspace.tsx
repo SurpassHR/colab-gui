@@ -9,6 +9,7 @@ import {
   PanelLeft,
   Rocket,
   RotateCcw,
+  Rows2,
   Square,
   Terminal as TerminalIcon,
 } from 'lucide-react';
@@ -17,7 +18,7 @@ import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
 import { TerminalPanel } from '../panels/TerminalPanel';
 import { DEPLOY_STATUS_LABELS, isTerminalDeploymentStatus } from '../panels/DeployLogPanel';
-import { SessionDrawer, type DrawerTabId } from './SessionDrawer';
+import { SessionDrawer, type DrawerTabId, type TerminalSplitMode } from './SessionDrawer';
 
 function formatRate(kbps: number): string {
   if (kbps >= 1024) return `${(kbps / 1024).toFixed(1)}M`;
@@ -80,7 +81,8 @@ export function SessionWorkspace({
     pushToast,
   } = useDemo();
 
-  const [splitOpen, setSplitOpen] = useState(false);
+  const [splitMode, setSplitMode] = useState<TerminalSplitMode>('none');
+  const splitOpen = splitMode !== 'none';
   const [creatingTerm, setCreatingTerm] = useState(false);
   const [primaryTermId, setPrimaryTermId] = useState('');
   const [secondaryTermId, setSecondaryTermId] = useState('');
@@ -126,15 +128,15 @@ export function SessionWorkspace({
     }
   }, [primaryTermId, sessionTerminals, splitOpen]);
 
-  const handleOpenTerminal = async (forSplit = false) => {
+  const handleOpenTerminal = async (targetSplitMode?: TerminalSplitMode) => {
     if (creatingTerm || !session || session.remoteOnly) return;
     setCreatingTerm(true);
     try {
       const created = await createTerminal(accountId, sessionName);
       if (!created) return;
-      if (forSplit) {
+      if (targetSplitMode && targetSplitMode !== 'none') {
         setSecondaryTermId(created.id);
-        setSplitOpen(true);
+        setSplitMode(targetSplitMode);
       } else {
         setPrimaryTermId(created.id);
       }
@@ -143,17 +145,21 @@ export function SessionWorkspace({
     }
   };
 
-  const handleToggleSplit = () => {
-    if (splitOpen) {
-      setSplitOpen(false);
+  const handleSelectSplitMode = (nextMode: TerminalSplitMode) => {
+    if (nextMode === 'none') {
+      setSplitMode('none');
+      return;
+    }
+    if (splitMode !== 'none') {
+      setSplitMode(nextMode);
       return;
     }
     const existingOther = sessionTerminals.find((t) => t.id !== primaryTermId);
     if (existingOther) {
       setSecondaryTermId(existingOther.id);
-      setSplitOpen(true);
+      setSplitMode(nextMode);
     } else {
-      void handleOpenTerminal(true);
+      void handleOpenTerminal(nextMode);
     }
   };
 
@@ -228,11 +234,11 @@ export function SessionWorkspace({
       activeTab={drawerTab}
       side={drawerSide}
       width={drawerWidth}
-      splitActive={splitOpen}
+      splitMode={splitMode}
       onWidthChange={onDrawerWidthChange}
       onTabChange={onDrawerTabChange}
       onToggleSide={onToggleDrawerSide}
-      onToggleSplit={handleToggleSplit}
+      onSelectSplitMode={handleSelectSplitMode}
       onClose={() => onDrawerOpenChange(false)}
       onExpandSftp={onExpandSftp}
       onSyncFromTerminal={handleSyncFromTerminal}
@@ -405,15 +411,30 @@ export function SessionWorkspace({
             <button
               type="button"
               disabled={!session || session.remoteOnly}
-              onClick={handleToggleSplit}
-              title="分屏终端"
+              onClick={() => handleSelectSplitMode(splitMode === 'horizontal' ? 'none' : 'horizontal')}
+              title="左右分屏"
+              aria-label="左右分屏"
               className={`flex h-6 w-6 items-center justify-center rounded transition-colors disabled:opacity-40 ${
-                splitOpen
+                splitMode === 'horizontal'
                   ? 'bg-amber-soft text-amber-accent'
                   : 'text-text-secondary hover:bg-hover hover:text-text-primary'
               }`}
             >
               <Columns2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!session || session.remoteOnly}
+              onClick={() => handleSelectSplitMode(splitMode === 'vertical' ? 'none' : 'vertical')}
+              title="上下分屏"
+              aria-label="上下分屏"
+              className={`flex h-6 w-6 items-center justify-center rounded transition-colors disabled:opacity-40 ${
+                splitMode === 'vertical'
+                  ? 'bg-amber-soft text-amber-accent'
+                  : 'text-text-secondary hover:bg-hover hover:text-text-primary'
+              }`}
+            >
+              <Rows2 className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
@@ -495,7 +516,7 @@ export function SessionWorkspace({
                   <span className="truncate">{activeDeploy.phase || '正在执行部署阶段…'}</span>
                   <button
                     type="button"
-                    onClick={() => void handleOpenTerminal(false)}
+                    onClick={() => void handleOpenTerminal()}
                     className="shrink-0 text-amber-accent hover:underline"
                   >
                     直接进入终端
@@ -522,13 +543,19 @@ export function SessionWorkspace({
               </div>
             </div>
           ) : splitOpen && secondaryTermId ? (
-            <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[#252c38] md:grid-cols-2 md:divide-x md:divide-y-0">
+            <div
+              className={`grid min-h-0 flex-1 ${
+                splitMode === 'vertical'
+                  ? 'grid-rows-2 divide-y divide-[#252c38]'
+                  : 'grid-cols-1 divide-y divide-[#252c38] md:grid-cols-2 md:divide-x md:divide-y-0'
+              }`}
+            >
               <div className="min-h-0 min-w-0 overflow-hidden">
                 <TerminalPanel
                   terminalId={primaryTermId}
                   compactHeader
                   onOpenSessionTerminal={(aid, sname) => {
-                    if (aid === accountId && sname === sessionName) void handleOpenTerminal(false);
+                    if (aid === accountId && sname === sessionName) void handleOpenTerminal();
                   }}
                 />
               </div>
@@ -537,7 +564,7 @@ export function SessionWorkspace({
                   terminalId={secondaryTermId}
                   compactHeader
                   onOpenSessionTerminal={(aid, sname) => {
-                    if (aid === accountId && sname === sessionName) void handleOpenTerminal(true);
+                    if (aid === accountId && sname === sessionName) void handleOpenTerminal(splitMode);
                   }}
                 />
               </div>
@@ -548,7 +575,7 @@ export function SessionWorkspace({
                 terminalId={primaryTermId}
                 compactHeader
                 onOpenSessionTerminal={(aid, sname) => {
-                  if (aid === accountId && sname === sessionName) void handleOpenTerminal(false);
+                  if (aid === accountId && sname === sessionName) void handleOpenTerminal();
                 }}
               />
             </div>

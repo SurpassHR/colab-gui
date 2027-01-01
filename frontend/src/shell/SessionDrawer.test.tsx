@@ -18,11 +18,11 @@ describe('SessionDrawer', () => {
           activeTab="files"
           side="left"
           width={392}
-          splitActive={false}
+          splitMode="none"
           onWidthChange={() => {}}
           onTabChange={() => {}}
           onToggleSide={() => {}}
-          onToggleSplit={() => {}}
+          onSelectSplitMode={() => {}}
           onClose={() => {}}
           onExpandSftp={() => {}}
           onSyncFromTerminal={onSyncFromTerminal}
@@ -62,11 +62,11 @@ describe('SessionDrawer', () => {
           activeTab="files"
           side="left"
           width={392}
-          splitActive={false}
+          splitMode="none"
           onWidthChange={() => {}}
           onTabChange={onTabChange}
           onToggleSide={() => {}}
-          onToggleSplit={() => {}}
+          onSelectSplitMode={() => {}}
           onClose={() => {}}
           onExpandSftp={() => {}}
           onOpenPreview={() => {}}
@@ -98,11 +98,11 @@ describe('SessionDrawer', () => {
           activeTab="notes"
           side="left"
           width={392}
-          splitActive={false}
+          splitMode="none"
           onWidthChange={() => {}}
           onTabChange={() => {}}
           onToggleSide={() => {}}
-          onToggleSplit={() => {}}
+          onSelectSplitMode={() => {}}
           onClose={() => {}}
           onExpandSftp={() => {}}
           onOpenPreview={() => {}}
