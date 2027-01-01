@@ -291,7 +291,14 @@ function Workbench() {
 
       {/* Main Workspace Area */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {sessionsRailOpen && (
+        <div
+          style={{ width: sessionsRailOpen ? 208 : 0 }}
+          aria-hidden={!sessionsRailOpen}
+          inert={!sessionsRailOpen}
+          className={`sidebar-transition flex h-full shrink-0 overflow-hidden ${
+            sessionsRailOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        >
           <SessionsRail
             activeAccountId={activeTab.kind === 'session' ? activeTab.accountId : undefined}
             activeSessionName={activeTab.kind === 'session' ? activeTab.sessionName : undefined}
@@ -299,7 +306,7 @@ function Workbench() {
             onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
             onCollapse={() => setSessionsRailOpen(false)}
           />
-        )}
+        </div>
         {activeTab.kind === 'vaults' && (
           <VaultsView
             onOpenAddAccount={() => setAddAccountOpen(true)}

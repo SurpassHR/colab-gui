@@ -43,6 +43,7 @@ interface SessionDrawerProps {
   width: number;
   splitMode: TerminalSplitMode;
   onWidthChange: (width: number) => void;
+  onResizingChange?: (resizing: boolean) => void;
   onTabChange: (tab: DrawerTabId) => void;
   onToggleSide: () => void;
   onSelectSplitMode: (mode: TerminalSplitMode) => void;
@@ -64,6 +65,7 @@ export function SessionDrawer({
   width,
   splitMode,
   onWidthChange,
+  onResizingChange,
   onTabChange,
   onToggleSide,
   onSelectSplitMode,
@@ -166,6 +168,7 @@ export function SessionDrawer({
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStartRef.current = { x: e.clientX, startWidth: width };
     setIsResizing(true);
+    onResizingChange?.(true);
   };
 
   const handleResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -181,6 +184,7 @@ export function SessionDrawer({
     if (!dragStartRef.current) return;
     dragStartRef.current = null;
     setIsResizing(false);
+    onResizingChange?.(false);
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
@@ -310,7 +314,7 @@ export function SessionDrawer({
   return (
     <aside
       style={{ width }}
-      className={`relative flex max-w-[55vw] shrink-0 flex-col overflow-hidden bg-panel ${
+      className={`relative flex h-full max-w-[55vw] shrink-0 flex-col overflow-hidden bg-panel ${
         side === 'left' ? 'border-r border-[#252c38]' : 'border-l border-[#252c38]'
       }`}
     >

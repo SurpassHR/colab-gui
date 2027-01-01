@@ -84,6 +84,7 @@ export function SessionWorkspace({
   const [splitMode, setSplitMode] = useState<TerminalSplitMode>('none');
   const splitOpen = splitMode !== 'none';
   const [creatingTerm, setCreatingTerm] = useState(false);
+  const [drawerResizing, setDrawerResizing] = useState(false);
   const [primaryTermId, setPrimaryTermId] = useState('');
   const [secondaryTermId, setSecondaryTermId] = useState('');
   const [syncedDrawerPath, setSyncedDrawerPath] = useState<{ path: string; seq: number } | null>(
@@ -226,28 +227,38 @@ export function SessionWorkspace({
     pushToast({ title: '已在终端切换工作目录', detail: dirPath, tone: 'info' });
   };
 
-  // Only mount the side drawer for the currently active tab to avoid duplicate hidden effects
-  const drawerNode = drawerOpen && isActive ? (
-    <SessionDrawer
-      accountId={accountId}
-      sessionName={sessionName}
-      activeTab={drawerTab}
-      side={drawerSide}
-      width={drawerWidth}
-      splitMode={splitMode}
-      onWidthChange={onDrawerWidthChange}
-      onTabChange={onDrawerTabChange}
-      onToggleSide={onToggleDrawerSide}
-      onSelectSplitMode={handleSelectSplitMode}
-      onClose={() => onDrawerOpenChange(false)}
-      onExpandSftp={onExpandSftp}
-      onSyncFromTerminal={handleSyncFromTerminal}
-      onCdInTerminal={handleCdInTerminal}
-      externalPath={syncedDrawerPath}
-      onOpenPreview={onOpenPreview}
-      onOpenDeployLog={onOpenDeployLog}
-      onOpenNewSession={onOpenNewSession}
-    />
+  // Keep only the active tab's drawer in DOM (with smooth animated width wrapper)
+  const drawerNode = isActive ? (
+    <div
+      style={{ width: drawerOpen ? drawerWidth : 0 }}
+      aria-hidden={!drawerOpen}
+      inert={!drawerOpen}
+      className={`flex h-full max-w-[55vw] shrink-0 overflow-hidden ${
+        drawerResizing ? '' : 'sidebar-transition'
+      } ${drawerOpen ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+    >
+      <SessionDrawer
+        accountId={accountId}
+        sessionName={sessionName}
+        activeTab={drawerTab}
+        side={drawerSide}
+        width={drawerWidth}
+        splitMode={splitMode}
+        onWidthChange={onDrawerWidthChange}
+        onResizingChange={setDrawerResizing}
+        onTabChange={onDrawerTabChange}
+        onToggleSide={onToggleDrawerSide}
+        onSelectSplitMode={handleSelectSplitMode}
+        onClose={() => onDrawerOpenChange(false)}
+        onExpandSftp={onExpandSftp}
+        onSyncFromTerminal={handleSyncFromTerminal}
+        onCdInTerminal={handleCdInTerminal}
+        externalPath={syncedDrawerPath}
+        onOpenPreview={onOpenPreview}
+        onOpenDeployLog={onOpenDeployLog}
+        onOpenNewSession={onOpenNewSession}
+      />
+    </div>
   ) : null;
 
   return (

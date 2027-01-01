@@ -196,7 +196,7 @@ export function VaultsView({
     <div className="flex min-h-0 flex-1 overflow-hidden bg-canvas text-text-primary">
       {/* Left slim collapsible nav rail */}
       <aside
-        className={`flex shrink-0 flex-col overflow-hidden border-r border-[#252c38] bg-[#151920] transition-[width] duration-150 ease-out ${
+        className={`sidebar-transition flex shrink-0 flex-col overflow-hidden border-r border-[#252c38] bg-[#151920] ${
           collapsed ? 'w-14' : 'w-48'
         }`}
       >
