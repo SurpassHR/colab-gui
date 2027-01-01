@@ -290,6 +290,11 @@ const INITIAL_ACCOUNTS: Account[] = [
       paidComputeUnitsBalance: 142.8,
       consumptionRateHourly: 13.73,
       assignmentsCount: 2,
+      tier: 'pro',
+      tierLabel: 'Paid Pro',
+      eligibleGpus: ['G4', 'A100', 'L4', 'T4'],
+      ineligibleGpus: ['H100'],
+      eligibleTpus: ['V6E1', 'V5E1'],
       fetchedAt: new Date().toISOString(),
     },
     sessions: [
@@ -327,6 +332,11 @@ const INITIAL_ACCOUNTS: Account[] = [
       paidComputeUnitsBalance: 64.5,
       consumptionRateHourly: 4.82,
       assignmentsCount: 1,
+      tier: 'pro',
+      tierLabel: 'Paid Pro',
+      eligibleGpus: ['G4', 'A100', 'L4', 'T4'],
+      ineligibleGpus: ['H100'],
+      eligibleTpus: ['V6E1', 'V5E1'],
       fetchedAt: new Date().toISOString(),
     },
     sessions: [

@@ -2,10 +2,20 @@ export type Accelerator = 'CPU' | 'T4' | 'L4' | 'G4' | 'A100' | 'H100' | 'V5E1' 
 
 export type PanelKind = 'accounts' | 'terminal' | 'files' | 'ports' | 'telemetry';
 
+export type AccountTier = 'free' | 'pro' | 'ultra' | 'unknown';
+
 export interface UsageInfo {
   paidComputeUnitsBalance: number;
   consumptionRateHourly: number;
   assignmentsCount: number;
+  tier?: AccountTier;
+  tierLabel?: string;
+  eligibleGpus?: string[];
+  ineligibleGpus?: string[];
+  eligibleTpus?: string[];
+  ineligibleTpus?: string[];
+  freeQuotaRemaining?: number;
+  freeQuotaRefillAt?: string;
   fetchedAt: string;
 }
 

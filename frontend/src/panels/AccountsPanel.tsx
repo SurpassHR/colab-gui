@@ -207,6 +207,23 @@ export function AccountsPanel({
                   >
                     {acct.email}
                   </div>
+                  {acct.usage.tierLabel && (
+                    <span
+                      className={`shrink-0 rounded px-1 py-0.5 text-[10px] font-medium ${
+                        acct.usage.tier === 'ultra'
+                          ? 'bg-[#c084fc]/15 text-[#c084fc]'
+                          : acct.usage.tier === 'pro'
+                            ? 'bg-teal-soft text-teal-accent'
+                            : 'bg-canvas text-text-muted'
+                      }`}
+                    >
+                      {acct.usage.tier === 'ultra'
+                        ? 'Ultra'
+                        : acct.usage.tier === 'pro'
+                          ? 'Pro'
+                          : 'Free'}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => onOpenNewSession(acct.id)}

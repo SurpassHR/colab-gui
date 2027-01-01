@@ -555,6 +555,12 @@ func (r *Runner) GetUsage(ctx context.Context, accountID string, forceRefresh bo
 			return cached, nil
 		}
 	}
+	if info, err := r.fetchCcuInfoJSON(ctx, accountID); err == nil {
+		r.mu.Lock()
+		r.usageCache[accountID] = info
+		r.mu.Unlock()
+		return info, nil
+	}
 	out, err := r.Run(ctx, accountID, "usage")
 	if err != nil {
 		return UsageInfo{}, err

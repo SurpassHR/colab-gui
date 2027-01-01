@@ -97,10 +97,42 @@ export function NewSessionModal({
     return templates.find((t) => t.id === selectedTemplateId) ?? templates[0];
   }, [templates, selectedTemplateId]);
 
+  const selectedAccount = useMemo(
+    () => accounts.find((a) => a.id === accountId),
+    [accounts, accountId],
+  );
+
+  const isAcceleratorEligible = useCallback(
+    (accelId: Accelerator): boolean => {
+      if (accelId === 'CPU') return true;
+      const usage = selectedAccount?.usage;
+      if (!usage) return true;
+      const isTpu = accelId === 'V5E1' || accelId === 'V6E1';
+      if (isTpu) {
+        if (usage.ineligibleTpus?.includes(accelId)) return false;
+        if (usage.eligibleTpus && usage.eligibleTpus.length > 0) {
+          return usage.eligibleTpus.includes(accelId);
+        }
+        return true;
+      }
+      if (usage.ineligibleGpus?.includes(accelId)) return false;
+      if (usage.eligibleGpus && usage.eligibleGpus.length > 0) {
+        return usage.eligibleGpus.includes(accelId);
+      }
+      return true;
+    },
+    [selectedAccount],
+  );
+
+  useEffect(() => {
+    if (!open || isAcceleratorEligible(accelerator)) return;
+    const fallback = ACCELERATORS.find((item) => isAcceleratorEligible(item.id));
+    if (fallback) setAccelerator(fallback.id);
+  }, [open, accelerator, isAcceleratorEligible]);
+
   const existingSessionNames = useMemo(() => {
-    const acct = accounts.find((a) => a.id === accountId);
-    return new Set((acct?.sessions ?? []).map((s) => s.name));
-  }, [accounts, accountId]);
+    return new Set((selectedAccount?.sessions ?? []).map((s) => s.name));
+  }, [selectedAccount]);
 
   const applyTemplateDefaults = useCallback(
     (tpl: AppTemplate, keepCustomName: boolean) => {
@@ -430,7 +462,7 @@ export function NewSessionModal({
               }}
               options={accounts.map((a) => ({
                 value: a.id,
-                label: `${a.email} (${a.usage.paidComputeUnitsBalance.toFixed(1)} CU)`,
+                label: `${a.email}${a.usage.tierLabel ? ` · ${a.usage.tierLabel}` : ''} (${a.usage.paidComputeUnitsBalance.toFixed(1)} CU)`,
               }))}
               filterable
               placeholder="选择 Google 账号"
@@ -453,27 +485,49 @@ export function NewSessionModal({
         </div>
 
         <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-text-secondary">加速器规格</label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="block text-xs font-medium text-text-secondary">加速器规格</label>
+            {selectedAccount?.usage.tierLabel && (
+              <span className="text-[11px] text-text-muted">
+                当前账户：{selectedAccount.usage.tierLabel}
+                {selectedAccount.usage.eligibleGpus?.length
+                  ? `（可用 ${selectedAccount.usage.eligibleGpus.join(' / ')}）`
+                  : ''}
+              </span>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {ACCELERATORS.map((item) => {
+              const eligible = isAcceleratorEligible(item.id);
               const selected = accelerator === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
+                  disabled={!eligible}
                   aria-pressed={selected}
+                  title={
+                    eligible
+                      ? `${item.label} · ${item.rate}`
+                      : `当前账户档位（${selectedAccount?.usage.tierLabel ?? '受限'}）不可申请 ${item.label}`
+                  }
                   onClick={() => {
+                    if (!eligible) return;
                     setAccelerator(item.id);
                     setCreatedSession(null);
                   }}
                   className={`rounded-md px-2.5 py-2 text-left transition-colors ${
-                    selected
-                      ? 'bg-amber-soft text-text-primary'
-                      : 'bg-canvas text-text-secondary hover:bg-hover hover:text-text-primary'
+                    !eligible
+                      ? 'cursor-not-allowed bg-canvas/45 text-text-muted opacity-50'
+                      : selected
+                        ? 'bg-amber-soft text-text-primary'
+                        : 'bg-canvas text-text-secondary hover:bg-hover hover:text-text-primary'
                   }`}
                 >
                   <div className="font-mono text-xs font-semibold">{item.label}</div>
-                  <div className="mt-0.5 text-[10.5px] tabular-nums text-text-muted">{item.rate}</div>
+                  <div className="mt-0.5 text-[10.5px] tabular-nums text-text-muted">
+                    {eligible ? item.rate : '当前档位不可用'}
+                  </div>
                 </button>
               );
             })}

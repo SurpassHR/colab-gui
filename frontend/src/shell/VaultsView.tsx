@@ -95,6 +95,22 @@ interface VaultsViewProps {
   onOpenMcpWizard: () => void;
 }
 
+function getTierBadgeStyle(tier?: string): string {
+  if (tier === 'ultra') return 'bg-[#c084fc]/15 text-[#c084fc]';
+  if (tier === 'pro') return 'bg-teal-soft text-teal-accent';
+  if (tier === 'free') return 'bg-canvas text-text-secondary';
+  return 'bg-canvas text-text-muted';
+}
+
+function formatRefillTime(iso?: string): string | null {
+  if (!iso) return null;
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return null;
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 export function VaultsView({
   onOpenAddAccount,
   onOpenNewSession,
@@ -574,12 +590,32 @@ export function VaultsView({
                               {acct.initials}
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-sm font-medium text-text-primary">
-                                {acct.email}
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-sm font-medium text-text-primary">
+                                  {acct.email}
+                                </span>
+                                {acct.usage.tierLabel && (
+                                  <span
+                                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${getTierBadgeStyle(acct.usage.tier)}`}
+                                    title={
+                                      acct.usage.tier === 'free'
+                                        ? 'Colab API 对免费版与 Free Trial 返回相同配额结构（仅 T4）'
+                                        : acct.usage.tierLabel
+                                    }
+                                  >
+                                    {acct.usage.tierLabel}
+                                  </span>
+                                )}
                               </div>
-                              <div className="mt-0.5 text-[11px] text-text-muted">
+                              <div className="mt-0.5 truncate text-[11px] text-text-muted">
                                 {acct.usage.assignmentsCount} 台运行时
                                 {acct.browser ? ` · ${acct.browser}` : ''}
+                                {acct.usage.eligibleGpus?.length
+                                  ? ` · 可用: ${acct.usage.eligibleGpus.join('/')}`
+                                  : ''}
+                                {acct.usage.freeQuotaRefillAt && formatRefillTime(acct.usage.freeQuotaRefillAt)
+                                  ? ` · 刷新 ${formatRefillTime(acct.usage.freeQuotaRefillAt)}`
+                                  : ''}
                               </div>
                             </div>
                             <div className="shrink-0 text-right font-mono tabular-nums">
