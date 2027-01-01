@@ -22,6 +22,14 @@ func TestStorePermissionsAndAccountPaths(t *testing.T) {
 		t.Fatalf("expected root mode 0700, got %o", info.Mode().Perm())
 	}
 
+	tplInfo, err := os.Stat(s.TemplatesDir())
+	if err != nil {
+		t.Fatalf("stat templates dir failed: %v", err)
+	}
+	if tplInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("expected templates dir mode 0700, got %o", tplInfo.Mode().Perm())
+	}
+
 	acct := Account{ID: "acc1", Email: "alice@example.com", DisplayName: "Alice"}
 	if err := s.SaveAccount(acct); err != nil {
 		t.Fatalf("SaveAccount failed: %v", err)

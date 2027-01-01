@@ -129,7 +129,7 @@ func NewStore(rootDir string) (*Store, error) {
 		return nil, fmt.Errorf("create config dir: %w", err)
 	}
 	_ = os.Chmod(rootDir, dirMode)
-	for _, sub := range []string{"accounts", "ssh"} {
+	for _, sub := range []string{"accounts", "ssh", "templates"} {
 		p := filepath.Join(rootDir, sub)
 		if err := os.MkdirAll(p, dirMode); err != nil {
 			return nil, fmt.Errorf("create subdir %s: %w", sub, err)
@@ -142,6 +142,8 @@ func NewStore(rootDir string) (*Store, error) {
 func (s *Store) RootDir() string { return s.root }
 
 func (s *Store) SSHKeyDir() string { return filepath.Join(s.root, "ssh") }
+
+func (s *Store) TemplatesDir() string { return filepath.Join(s.root, "templates") }
 
 func (s *Store) AccountDir(id string) string {
 	return filepath.Join(s.root, "accounts", filepath.Base(id))
