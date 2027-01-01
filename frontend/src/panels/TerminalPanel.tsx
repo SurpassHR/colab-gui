@@ -5,6 +5,62 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { RefreshCw, Terminal, Trash2 } from 'lucide-react';
 import { useDemo } from '../demo/mockStore';
 
+const terminalCwdMap = new Map<string, string>();
+
+export function parseOsc7Path(data: string): string | null {
+  const trimmed = data.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('file://')) {
+    const slashIdx = trimmed.indexOf('/', 'file://'.length);
+    if (slashIdx < 0) return null;
+    try {
+      const decoded = decodeURIComponent(trimmed.slice(slashIdx));
+      return decoded.startsWith('/') ? decoded : null;
+    } catch {
+      return trimmed.slice(slashIdx);
+    }
+  }
+  return trimmed.startsWith('/') ? trimmed : null;
+}
+
+export function extractPromptCwd(lines: string[]): string | null {
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const match = line.match(/(?:^|[\s@:])(\/[^\s#>$]*)(?:\s*[#>$]\s*|$)/);
+    if (match && match[1]) {
+      const candidate = match[1].replace(/\/+$/, '') || '/';
+      if (candidate.startsWith('/')) return candidate;
+    }
+  }
+  return null;
+}
+
+function resolveMockPath(cwd: string, targetRaw: string): string {
+  const target = targetRaw.trim();
+  if (!target || target === '~') return '/root';
+  if (target === '-') return '/content';
+  const base = target.startsWith('/') ? [] : cwd.split('/').filter(Boolean);
+  for (const part of target.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      base.pop();
+    } else {
+      base.push(part);
+    }
+  }
+  return '/' + base.join('/');
+}
+
+function emitTerminalCwd(terminalId: string, cwd: string): void {
+  terminalCwdMap.set(terminalId, cwd);
+  window.dispatchEvent(
+    new CustomEvent('colab:terminal-cwd', {
+      detail: { terminalId, path: cwd },
+    }),
+  );
+}
+
 function terminalFontStack(font?: string, fallback?: string): string {
   const clean = (name?: string) => (name || '').replace(/["\\]/g, '').trim();
   const main = clean(font) || 'JetBrains Mono';
@@ -94,9 +150,31 @@ export function TerminalPanel({
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon());
+    const osc7Disp = term.parser.registerOscHandler(7, (data) => {
+      const parsed = parseOsc7Path(data);
+      if (parsed) {
+        emitTerminalCwd(terminalId, parsed);
+      }
+      return true;
+    });
     term.open(host);
     termRef.current = term;
     const rafId = window.requestAnimationFrame(safeFit);
+
+    const readBufferCwd = (): string | null => {
+      try {
+        const buf = term.buffer.active;
+        const lines: string[] = [];
+        const start = Math.max(0, buf.length - 10);
+        for (let i = start; i < buf.length; i += 1) {
+          const line = buf.getLine(i)?.translateToString(true) ?? '';
+          if (line.trim()) lines.push(line);
+        }
+        return extractPromptCwd(lines);
+      } catch {
+        return null;
+      }
+    };
 
     const sessionLabel = info?.sessionName ?? activeSession?.name ?? 'shell';
     const gpuLabel = session?.accelerator ?? activeSession?.accelerator ?? 'CPU';
@@ -155,7 +233,22 @@ export function TerminalPanel({
           term.focus();
         }
       };
+      const onRequestCwd = (evt: Event) => {
+        const detail = (evt as CustomEvent<{ terminalId?: string }>).detail;
+        if (!detail || detail.terminalId !== terminalId) return;
+        const known = terminalCwdMap.get(terminalId) ?? readBufferCwd();
+        if (known) {
+          emitTerminalCwd(terminalId, known);
+          return;
+        }
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            new TextEncoder().encode("printf '\\033]7;file://colab%s\\007' \"$PWD\"\r"),
+          );
+        }
+      };
       window.addEventListener('colab:terminal-send-input', onSendInput);
+      window.addEventListener('colab:terminal-request-cwd', onRequestCwd);
 
       const liveObserver = new ResizeObserver(() => {
         window.requestAnimationFrame(() => {
@@ -169,6 +262,8 @@ export function TerminalPanel({
         disposed = true;
         window.cancelAnimationFrame(rafId);
         window.removeEventListener('colab:terminal-send-input', onSendInput);
+        window.removeEventListener('colab:terminal-request-cwd', onRequestCwd);
+        osc7Disp.dispose();
         liveObserver.disconnect();
         liveDataDisp.dispose();
         // Close WS ONLY — never terminate backend PTY on unmount/reload
@@ -178,34 +273,40 @@ export function TerminalPanel({
       };
     }
 
-    const prompt = `\x1b[36mroot@${sessionLabel}\x1b[0m:\x1b[33m/content\x1b[0m# `;
+    let mockCwd = '/content';
+    terminalCwdMap.set(terminalId, mockCwd);
+    const makePrompt = () => `\x1b[36mroot@${sessionLabel}\x1b[0m:\x1b[33m${mockCwd}\x1b[0m# `;
 
     term.writeln(`\x1b[90m[colab-gui] 已通过复用 SSH 通道连接 (${acct?.email ?? activeAccount?.email ?? '—'} / ${sessionLabel})\x1b[0m`);
     term.writeln(`\x1b[90m[colab-gui] 后端已启用 256 KB 环形输出缓冲，刷新界面可原样重连\x1b[0m`);
     term.writeln('');
-    term.writeln(`${prompt}nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader`);
+    term.writeln(`${makePrompt()}nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader`);
     if (gpuLabel === 'CPU') {
       term.writeln('NVIDIA-SMI has failed (CPU runtime)');
     } else {
       term.writeln(`NVIDIA ${gpuLabel === 'A100' ? 'A100-SXM4-40GB' : gpuLabel}, 72 %, 26840 MiB, 40960 MiB`);
     }
-    term.writeln(`${prompt}ls /content`);
+    term.writeln(`${makePrompt()}ls /content`);
     term.writeln(
       session?.driveMounted
         ? '\x1b[32mdrive/\x1b[0m  workspace/  checkpoints/  logs/  README.md'
         : 'workspace/  checkpoints/  logs/  README.md',
     );
-    term.writeln('\x1b[90m提示：输入 help、ls、nvidia-smi、df -h 或 serve 8000 体验互动（serve 会自动推送到端口转发面板）\x1b[0m');
-    term.write(prompt);
+    term.writeln('\x1b[90m提示：输入 help、cd <dir>、pwd、ls、nvidia-smi、df -h 或 serve 8000 体验互动\x1b[0m');
+    term.write(makePrompt());
 
     let line = '';
     const runCommand = (cmdRaw: string) => {
       const cmd = cmdRaw.trim();
       if (!cmd) return;
       if (cmd === 'help') {
-        term.writeln('可用演示命令: help, ls, pwd, nvidia-smi, df -h, serve <port>, clear');
+        term.writeln('可用演示命令: help, cd <dir>, ls, pwd, nvidia-smi, df -h, serve <port>, clear');
       } else if (cmd === 'pwd') {
-        term.writeln('/content');
+        term.writeln(mockCwd);
+      } else if (cmd === 'cd' || cmd.startsWith('cd ')) {
+        const arg = cmd.slice(2).trim().replace(/^['"]|['"]$/g, '');
+        mockCwd = resolveMockPath(mockCwd, arg);
+        terminalCwdMap.set(terminalId, mockCwd);
       } else if (cmd === 'ls' || cmd.startsWith('ls ')) {
         term.writeln(
           session?.driveMounted
@@ -239,7 +340,7 @@ export function TerminalPanel({
         term.write('\r\n');
         runCommand(line);
         line = '';
-        term.write(prompt);
+        term.write(makePrompt());
       } else if (data === '\u007f') {
         if (line.length > 0) {
           line = line.slice(0, -1);
@@ -247,7 +348,7 @@ export function TerminalPanel({
         }
       } else if (data === '\u0003') {
         line = '';
-        term.write(`^C\r\n${prompt}`);
+        term.write(`^C\r\n${makePrompt()}`);
       } else if (data >= ' ') {
         line += data;
         term.write(data);
@@ -261,11 +362,17 @@ export function TerminalPanel({
       if (clean) {
         term.writeln(clean);
         runCommand(clean);
-        term.write(prompt);
+        term.write(makePrompt());
         term.focus();
       }
     };
+    const onMockRequestCwd = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ terminalId?: string }>).detail;
+      if (!detail || detail.terminalId !== terminalId) return;
+      emitTerminalCwd(terminalId, mockCwd);
+    };
     window.addEventListener('colab:terminal-send-input', onMockSendInput);
+    window.addEventListener('colab:terminal-request-cwd', onMockRequestCwd);
 
     const observer = new ResizeObserver(() => {
       window.requestAnimationFrame(safeFit);
@@ -276,6 +383,8 @@ export function TerminalPanel({
       disposed = true;
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('colab:terminal-send-input', onMockSendInput);
+      window.removeEventListener('colab:terminal-request-cwd', onMockRequestCwd);
+      osc7Disp.dispose();
       observer.disconnect();
       dataDisp.dispose();
       term.dispose();

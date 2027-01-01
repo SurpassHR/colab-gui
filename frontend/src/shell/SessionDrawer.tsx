@@ -10,6 +10,7 @@ import {
   EyeOff,
   FileText,
   Folder,
+  FolderDown,
   Globe,
   Home,
   List,
@@ -45,7 +46,9 @@ interface SessionDrawerProps {
   onToggleSplit: () => void;
   onClose: () => void;
   onExpandSftp: () => void;
+  onSyncFromTerminal?: () => void;
   onCdInTerminal?: (path: string) => void;
+  externalPath?: { path: string; seq: number } | null;
   onOpenPreview: (entry: FileEntry) => void;
   onOpenDeployLog: (deploy: DeploymentInfo) => void;
   onOpenNewSession: (accountId: string) => void;
@@ -64,7 +67,9 @@ export function SessionDrawer({
   onToggleSplit,
   onClose,
   onExpandSftp,
+  onSyncFromTerminal,
   onCdInTerminal,
+  externalPath,
   onOpenPreview,
   onOpenDeployLog,
   onOpenNewSession,
@@ -147,6 +152,12 @@ export function SessionDrawer({
       void loadDir(nextPath);
     }
   };
+
+  useEffect(() => {
+    if (!externalPath?.path) return;
+    navigateTo(externalPath.path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalPath?.seq]);
 
   const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -470,16 +481,30 @@ export function SessionDrawer({
           {/* Row 3: SFTP action toolbar */}
           <div className="flex h-9 shrink-0 items-center justify-between gap-1 border-b border-[#252c38] bg-[#151920] px-2 text-text-secondary">
             <div className="flex items-center gap-0.5">
+              {onSyncFromTerminal && (
+                <button
+                  type="button"
+                  onClick={onSyncFromTerminal}
+                  title="终端 → 目录：将终端当前路径同步到侧边栏"
+                  aria-label="终端 → 目录"
+                  className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
+                >
+                  <FolderDown className="h-3.5 w-3.5" />
+                </button>
+              )}
               {onCdInTerminal && (
                 <button
                   type="button"
                   onClick={() => onCdInTerminal(currentPath)}
-                  title="在终端执行 cd 到当前目录"
-                  aria-label="在终端执行 cd 到当前目录"
+                  title="目录 → 终端：在终端执行 cd 到当前目录"
+                  aria-label="目录 → 终端"
                   className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
                 >
                   <Terminal className="h-3.5 w-3.5" />
                 </button>
+              )}
+              {(onSyncFromTerminal || onCdInTerminal) && (
+                <span className="mx-0.5 h-3.5 w-px bg-[#2e3746]" />
               )}
               <button
                 type="button"

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Columns2,
@@ -84,6 +84,10 @@ export function SessionWorkspace({
   const [creatingTerm, setCreatingTerm] = useState(false);
   const [primaryTermId, setPrimaryTermId] = useState('');
   const [secondaryTermId, setSecondaryTermId] = useState('');
+  const [syncedDrawerPath, setSyncedDrawerPath] = useState<{ path: string; seq: number } | null>(
+    null,
+  );
+  const pendingCwdSyncRef = useRef(false);
 
   const account = accounts.find((a) => a.id === accountId);
   const session = account?.sessions.find((s) => s.name === sessionName);
@@ -175,6 +179,32 @@ export function SessionWorkspace({
   const accelMismatch =
     Boolean(telemetry.requestedAccelerator) && telemetry.acceleratorMatch === false;
 
+  useEffect(() => {
+    const onTerminalCwd = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ terminalId?: string; path?: string }>).detail;
+      if (!detail || detail.terminalId !== primaryTermId || !detail.path) return;
+      if (!pendingCwdSyncRef.current) return;
+      pendingCwdSyncRef.current = false;
+      setSyncedDrawerPath((prev) => ({ path: detail.path!, seq: (prev?.seq ?? 0) + 1 }));
+      pushToast({ title: '已同步终端路径到目录', detail: detail.path, tone: 'info' });
+    };
+    window.addEventListener('colab:terminal-cwd', onTerminalCwd);
+    return () => window.removeEventListener('colab:terminal-cwd', onTerminalCwd);
+  }, [primaryTermId, pushToast]);
+
+  const handleSyncFromTerminal = () => {
+    if (!primaryTermId) {
+      pushToast({ title: '当前没有活动终端，无法读取路径', tone: 'warning' });
+      return;
+    }
+    pendingCwdSyncRef.current = true;
+    window.dispatchEvent(
+      new CustomEvent('colab:terminal-request-cwd', {
+        detail: { terminalId: primaryTermId },
+      }),
+    );
+  };
+
   const handleCdInTerminal = (dirPath: string) => {
     const escaped = `'${dirPath.replace(/'/g, `'\\''`)}'`;
     if (!primaryTermId) {
@@ -205,7 +235,9 @@ export function SessionWorkspace({
       onToggleSplit={handleToggleSplit}
       onClose={() => onDrawerOpenChange(false)}
       onExpandSftp={onExpandSftp}
+      onSyncFromTerminal={handleSyncFromTerminal}
       onCdInTerminal={handleCdInTerminal}
+      externalPath={syncedDrawerPath}
       onOpenPreview={onOpenPreview}
       onOpenDeployLog={onOpenDeployLog}
       onOpenNewSession={onOpenNewSession}
