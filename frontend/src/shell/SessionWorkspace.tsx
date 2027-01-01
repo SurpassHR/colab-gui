@@ -33,6 +33,7 @@ function levelColor(pct: number, fallback: string): string {
 interface SessionWorkspaceProps {
   accountId: string;
   sessionName: string;
+  isActive?: boolean;
   drawerOpen: boolean;
   drawerTab: DrawerTabId;
   drawerSide: 'left' | 'right';
@@ -48,6 +49,7 @@ interface SessionWorkspaceProps {
 export function SessionWorkspace({
   accountId,
   sessionName,
+  isActive = true,
   drawerOpen,
   drawerTab,
   drawerSide,
@@ -93,8 +95,13 @@ export function SessionWorkspace({
   );
 
   useEffect(() => {
-    selectSession(accountId, sessionName);
-  }, [accountId, sessionName, selectSession]);
+    if (isActive) {
+      selectSession(accountId, sessionName);
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+    }
+  }, [accountId, isActive, sessionName, selectSession]);
 
   useEffect(() => {
     if (sessionTerminals.length === 0) {
@@ -464,6 +471,7 @@ export function SessionWorkspace({
               <div className="min-h-0 min-w-0 overflow-hidden">
                 <TerminalPanel
                   terminalId={primaryTermId}
+                  compactHeader
                   onOpenSessionTerminal={(aid, sname) => {
                     if (aid === accountId && sname === sessionName) void handleOpenTerminal(false);
                   }}
@@ -472,6 +480,7 @@ export function SessionWorkspace({
               <div className="min-h-0 min-w-0 overflow-hidden">
                 <TerminalPanel
                   terminalId={secondaryTermId}
+                  compactHeader
                   onOpenSessionTerminal={(aid, sname) => {
                     if (aid === accountId && sname === sessionName) void handleOpenTerminal(true);
                   }}
@@ -482,6 +491,7 @@ export function SessionWorkspace({
             <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
               <TerminalPanel
                 terminalId={primaryTermId}
+                compactHeader
                 onOpenSessionTerminal={(aid, sname) => {
                   if (aid === accountId && sname === sessionName) void handleOpenTerminal(false);
                 }}

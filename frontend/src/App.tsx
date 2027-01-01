@@ -1,4 +1,4 @@
-import { Component, type ReactNode, useCallback, useEffect, useState } from 'react';
+import { Component, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { AppSettings, DeploymentInfo, FileEntry, UpdateStatus } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
@@ -65,17 +65,23 @@ function Workbench() {
     toasts,
     settings,
     selectSession,
-    updateSettings,
+    applyExternalSettings,
     dismissToast,
     flushPersistedState,
   } = useDemo();
 
   const [initialShell] = useState<PersistedShellState>(() => loadShellState());
   const [activeTab, setActiveTab] = useState<WorkspaceTab>({ kind: 'vaults' });
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
   const [openSessionTabs, setOpenSessionTabs] = useState(initialShell.openSessionTabs);
+  const openSessionTabsRef = useRef(openSessionTabs);
+  openSessionTabsRef.current = openSessionTabs;
   const [openDeployTabs, setOpenDeployTabs] = useState<Array<{ deployId: string; title: string }>>(
     [],
   );
+  const openDeployTabsRef = useRef(openDeployTabs);
+  openDeployTabsRef.current = openDeployTabs;
   const [drawerOpen, setDrawerOpen] = useState(initialShell.drawerOpen);
   const [drawerTab, setDrawerTab] = useState<DrawerTabId>(initialShell.drawerTab);
   const [drawerSide, setDrawerSide] = useState<'left' | 'right'>(initialShell.drawerSide);
@@ -111,15 +117,13 @@ function Workbench() {
   );
 
   const closeSessionTab = useCallback((key: string) => {
-    setOpenSessionTabs((prev) => {
-      const next = prev.filter((t) => t.key !== key);
-      setActiveTab((cur) => {
-        if (cur.kind !== 'session' || cur.key !== key) return cur;
-        if (next.length > 0) return { kind: 'session', ...next[next.length - 1] };
-        return { kind: 'vaults' };
-      });
-      return next;
-    });
+    const next = openSessionTabsRef.current.filter((t) => t.key !== key);
+    setOpenSessionTabs(next);
+    const cur = activeTabRef.current;
+    if (cur.kind === 'session' && cur.key === key) {
+      if (next.length > 0) setActiveTab({ kind: 'session', ...next[next.length - 1] });
+      else setActiveTab({ kind: 'vaults' });
+    }
   }, []);
 
   const openDeployLogTab = useCallback((deploy: DeploymentInfo) => {
@@ -133,14 +137,13 @@ function Workbench() {
   }, []);
 
   const closeDeployTab = useCallback((deployId: string) => {
-    setOpenDeployTabs((prev) => {
-      const next = prev.filter((t) => t.deployId !== deployId);
-      setActiveTab((cur) => {
-        if (cur.kind !== 'deploy-log' || cur.deployId !== deployId) return cur;
-        return { kind: 'vaults' };
-      });
-      return next;
-    });
+    const next = openDeployTabsRef.current.filter((t) => t.deployId !== deployId);
+    setOpenDeployTabs(next);
+    const cur = activeTabRef.current;
+    if (cur.kind === 'deploy-log' && cur.deployId === deployId) {
+      if (next.length > 0) setActiveTab({ kind: 'deploy-log', ...next[next.length - 1] });
+      else setActiveTab({ kind: 'vaults' });
+    }
   }, []);
 
   const openFilePreview = useCallback(
@@ -181,9 +184,9 @@ function Workbench() {
 
   useEffect(() => {
     return getPlatformBridge().onSettingsUpdated((nextSettings) => {
-      updateSettings(nextSettings as Partial<AppSettings>);
+      applyExternalSettings(nextSettings as Partial<AppSettings>);
     });
-  }, [updateSettings]);
+  }, [applyExternalSettings]);
 
   const handleOpenSettings = useCallback(() => {
     const bridge = getPlatformBridge();
@@ -195,6 +198,39 @@ function Workbench() {
     }
     setSettingsOpen(true);
   }, []);
+
+  useEffect(() => {
+    return getPlatformBridge().onCloseActiveTab(() => {
+      const cur = activeTabRef.current;
+      if (cur.kind === 'session') {
+        closeSessionTab(cur.key);
+      } else if (cur.kind === 'deploy-log') {
+        closeDeployTab(cur.deployId);
+      }
+    });
+  }, [closeDeployTab, closeSessionTab]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod || e.altKey) return;
+      if (!e.shiftKey && e.key === ',') {
+        e.preventDefault();
+        handleOpenSettings();
+      } else if (!e.shiftKey && e.key === '1') {
+        e.preventDefault();
+        setActiveTab({ kind: 'vaults' });
+      } else if (!e.shiftKey && e.key === '2') {
+        e.preventDefault();
+        setActiveTab({ kind: 'sftp' });
+      } else if (e.shiftKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setDrawerOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleOpenSettings]);
 
   useEffect(() => {
     if (!settings.showWelcomePage && openSessionTabs.length === 0 && activeAccount && activeSession) {
@@ -238,22 +274,32 @@ function Workbench() {
           />
         )}
 
-        {activeTab.kind === 'session' && (
-          <SessionWorkspace
-            accountId={activeTab.accountId}
-            sessionName={activeTab.sessionName}
-            drawerOpen={drawerOpen}
-            drawerTab={drawerTab}
-            drawerSide={drawerSide}
-            onDrawerOpenChange={setDrawerOpen}
-            onDrawerTabChange={setDrawerTab}
-            onToggleDrawerSide={() => setDrawerSide((s) => (s === 'left' ? 'right' : 'left'))}
-            onExpandSftp={() => setActiveTab({ kind: 'sftp' })}
-            onOpenPreview={openFilePreview}
-            onOpenDeployLog={openDeployLogTab}
-            onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
-          />
-        )}
+        {/* Keep open session workspaces mounted so switching tabs never drops PTY/scrollback */}
+        {openSessionTabs.map((tab) => {
+          const isCurrent = activeTab.kind === 'session' && activeTab.key === tab.key;
+          return (
+            <div
+              key={tab.key}
+              className={isCurrent ? 'flex min-h-0 flex-1 overflow-hidden' : 'hidden'}
+            >
+              <SessionWorkspace
+                accountId={tab.accountId}
+                sessionName={tab.sessionName}
+                isActive={isCurrent}
+                drawerOpen={drawerOpen}
+                drawerTab={drawerTab}
+                drawerSide={drawerSide}
+                onDrawerOpenChange={setDrawerOpen}
+                onDrawerTabChange={setDrawerTab}
+                onToggleDrawerSide={() => setDrawerSide((s) => (s === 'left' ? 'right' : 'left'))}
+                onExpandSftp={() => setActiveTab({ kind: 'sftp' })}
+                onOpenPreview={openFilePreview}
+                onOpenDeployLog={openDeployLogTab}
+                onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
+              />
+            </div>
+          );
+        })}
 
         {activeTab.kind === 'deploy-log' && (
           <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-[#101318]">

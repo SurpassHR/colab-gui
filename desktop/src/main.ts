@@ -419,6 +419,19 @@ async function openSettingsWindow(): Promise<void> {
     settingsWindow = null;
   });
 
+  settingsWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    if (
+      (input.meta || input.control) &&
+      !input.alt &&
+      !input.shift &&
+      input.key.toLowerCase() === 'w'
+    ) {
+      event.preventDefault();
+      settingsWindow?.close();
+    }
+  });
+
   const devUrl = process.env.COLAB_GUI_DEV_URL;
   if (devUrl) {
     const parsed = new URL(devUrl);

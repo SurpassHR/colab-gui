@@ -620,6 +620,7 @@ interface DemoContextValue {
   deleteFile: (path: string) => void;
   refreshFiles: () => void;
   updateSettings: (next: Partial<AppSettings>) => void;
+  applyExternalSettings: (next: Partial<AppSettings>) => void;
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
   flushPersistedState: (opts?: {
@@ -2393,6 +2394,10 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     [apiClient, pushToast],
   );
 
+  const applyExternalSettings = useCallback((next: Partial<AppSettings>) => {
+    setSettings((prev) => ({ ...prev, ...next }));
+  }, []);
+
   const value: DemoContextValue = {
     isLiveMode,
     isDesktopMode: isDesktopInitial,
@@ -2447,6 +2452,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     deleteFile,
     refreshFiles,
     updateSettings,
+    applyExternalSettings,
     pushToast,
     dismissToast,
     flushPersistedState,

@@ -14,11 +14,17 @@ function terminalFontStack(font?: string, fallback?: string): string {
 
 interface TerminalPanelProps {
   terminalId: string;
+  compactHeader?: boolean;
   onTerminated?: (terminalId: string) => void;
   onOpenSessionTerminal?: (accountId: string, sessionName: string) => Promise<void> | void;
 }
 
-export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal }: TerminalPanelProps) {
+export function TerminalPanel({
+  terminalId,
+  compactHeader = false,
+  onTerminated,
+  onOpenSessionTerminal,
+}: TerminalPanelProps) {
   const {
     isLiveMode,
     isDesktopMode,
@@ -335,7 +341,11 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
 
   return (
     <div className="flex h-full flex-col bg-[#101318]">
-      <div className="flex items-center justify-between gap-2 bg-[#151920] px-3 py-1.5 text-[11px]">
+      <div
+        className={`flex items-center justify-between gap-2 text-[11px] ${
+          compactHeader ? 'h-7 bg-[#12161d] px-3 border-b border-[#1f2530]' : 'bg-[#151920] px-3 py-1.5'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${
@@ -346,11 +356,23 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
                   : 'bg-danger'
             }`}
           />
-          <span className="truncate whitespace-nowrap font-mono text-text-primary">
-            {acct?.email} / {info.sessionName}
-          </span>
-          <span className="hidden shrink-0 whitespace-nowrap rounded bg-canvas px-1.5 py-0.5 text-[10px] text-text-muted xl:inline">
-            {effectiveStatus === 'reconnecting' ? '正在重连…' : effectiveStatus === 'exited' ? '已断开' : '256 KB 缓冲 · 刷新保留'}
+          {!compactHeader && (
+            <span className="truncate whitespace-nowrap font-mono text-text-primary">
+              {acct?.email} / {info.sessionName}
+            </span>
+          )}
+          <span
+            className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] ${
+              compactHeader ? 'text-text-secondary' : 'hidden bg-canvas text-text-muted xl:inline'
+            }`}
+          >
+            {effectiveStatus === 'reconnecting'
+              ? '正在重连…'
+              : effectiveStatus === 'exited'
+                ? '已断开'
+                : compactHeader
+                  ? `已连接 · 256 KB 缓冲`
+                  : '256 KB 缓冲 · 刷新保留'}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">

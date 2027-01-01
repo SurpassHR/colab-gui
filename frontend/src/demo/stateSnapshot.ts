@@ -72,8 +72,9 @@ function sanitizeState(
   state: Omit<PersistedWorkbenchState, 'version' | 'savedAt'>,
 ): PersistedWorkbenchState {
   const validKeys = new Set<string>();
-  for (const account of state.accounts) {
-    for (const session of account.sessions) {
+  const accounts = Array.isArray(state.accounts) ? state.accounts : [];
+  for (const account of accounts) {
+    for (const session of Array.isArray(account.sessions) ? account.sessions : []) {
       validKeys.add(`${account.id}::${session.name}`);
     }
   }
@@ -82,29 +83,31 @@ function sanitizeState(
   }
 
   const detectedBySession: Record<string, DetectedPort[]> = {};
-  for (const [key, ports] of Object.entries(state.detectedBySession)) {
+  for (const [key, ports] of Object.entries(state.detectedBySession ?? {})) {
     if (validKeys.has(key)) {
       detectedBySession[key] = ports;
     }
   }
 
   const filesBySession: Record<string, FileEntry[]> = {};
-  for (const [key, entries] of Object.entries(state.filesBySession)) {
+  for (const [key, entries] of Object.entries(state.filesBySession ?? {})) {
     if (validKeys.has(key) && Array.isArray(entries)) {
       filesBySession[key] = pruneFileEntries(entries, MAX_FILE_NODES_PER_SESSION);
     }
   }
 
-  const deployments: DeploymentInfo[] = state.deployments.map((dep) => {
-    if (!('params' in dep) || dep.params === undefined) return dep;
-    const { params: _omitted, ...rest } = dep;
-    return rest;
-  });
+  const deployments: DeploymentInfo[] = Array.isArray(state.deployments)
+    ? state.deployments.map((dep) => {
+        if (!('params' in dep) || dep.params === undefined) return dep;
+        const { params: _omitted, ...rest } = dep;
+        return rest;
+      })
+    : [];
 
   return {
     version: 1,
     savedAt: new Date().toISOString(),
-    accounts: state.accounts,
+    accounts,
     activeAccountId: state.activeAccountId,
     activeSessionName: state.activeSessionName,
     settings: state.settings,
