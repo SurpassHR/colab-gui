@@ -67,6 +67,23 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
   const [checkFeedback, setCheckFeedback] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!open) return;
+    setProxyUrl(settings.proxyUrl);
+    setColabBinaryPath(settings.colabBinaryPath);
+    setDefaultMountPath(settings.defaultMountPath);
+    setAutoForwardPorts(settings.autoForwardPorts);
+    setAuthBrowserMode(settings.authBrowserMode);
+    setTerminalShell(settings.terminalShell);
+    setTerminalAutoInstallZsh(settings.terminalAutoInstallZsh);
+    setTerminalAutoInstallOhMyZsh(settings.terminalAutoInstallOhMyZsh);
+    setTerminalLocale(settings.terminalLocale);
+    setTerminalFont(settings.terminalFont);
+    setTerminalFallbackFont(settings.terminalFallbackFont);
+    setTerminalFontSize(settings.terminalFontSize);
+    setShowWelcomePage(settings.showWelcomePage);
+  }, [open, settings]);
+
+  useEffect(() => {
     if (!open || !bridge.isDesktop) return;
     let cancelled = false;
     setCheckFeedback(null);

@@ -17,10 +17,37 @@ if (process.platform === 'linux') {
 }
 
 let backend: BackendHandle | null = null;
+let backendPromise: Promise<BackendHandle> | null = null;
 let mainWindow: BrowserWindow | null = null;
 let allowQuit = false;
 let quitPromptOpen = false;
 const recentAuthLaunches = new Map<string, number>();
+
+async function stopBackendIfStarted(): Promise<void> {
+  if (backend) {
+    const current = backend;
+    backend = null;
+    backendPromise = null;
+    await current.stop();
+    return;
+  }
+  if (backendPromise) {
+    const pending = backendPromise;
+    backendPromise = null;
+    try {
+      const handle = await Promise.race<BackendHandle | null>([
+        pending.catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000)),
+      ]);
+      if (handle) {
+        backend = null;
+        await handle.stop();
+      }
+    } catch {
+      // Ignore startup errors during shutdown
+    }
+  }
+}
 
 function requestQuitPrompt() {
   if (quitPromptOpen) return;
@@ -112,9 +139,15 @@ async function openAccountBrowserWindow(
 }
 
 function registerIPC() {
-  ipcMain.handle('colab:get-backend-config', () => {
-    if (!backend) throw new Error('Backend not ready');
-    return { apiBaseUrl: backend.apiBaseUrl, token: backend.token };
+  ipcMain.handle('colab:get-backend-config', async () => {
+    if (backend) {
+      return { apiBaseUrl: backend.apiBaseUrl, token: backend.token };
+    }
+    if (backendPromise) {
+      const handle = await backendPromise;
+      return { apiBaseUrl: handle.apiBaseUrl, token: handle.token };
+    }
+    throw new Error('Backend not ready');
   });
 
   ipcMain.handle(
@@ -340,7 +373,13 @@ app.whenReady().then(async () => {
       app.dock.setIcon(nativeImage.createFromPath(appIconPath));
     }
   }
-  backend = await startLocalBackend();
+  backendPromise = startLocalBackend().then((handle) => {
+    backend = handle;
+    return handle;
+  });
+  backendPromise.catch((err) => {
+    console.error('[main] failed to start local backend:', err);
+  });
   registerIPC();
   await createMainWindow();
   setupAutoUpdater(
@@ -348,11 +387,7 @@ app.whenReady().then(async () => {
     async () => {
       allowQuit = true;
       quitPromptOpen = false;
-      if (backend) {
-        const b = backend;
-        backend = null;
-        await b.stop();
-      }
+      await stopBackendIfStarted();
     },
   );
 
@@ -369,11 +404,9 @@ app.on('before-quit', async (e) => {
     requestQuitPrompt();
     return;
   }
-  if (backend) {
+  if (backend || backendPromise) {
     e.preventDefault();
-    const b = backend;
-    backend = null;
-    await b.stop();
+    await stopBackendIfStarted();
     app.quit();
   }
 });

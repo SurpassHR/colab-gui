@@ -7,10 +7,11 @@ import { getPlatformBridge } from '../platform/bridge';
 interface QuitConfirmModalProps {
   open: boolean;
   onClose: () => void;
+  onBeforeQuit?: () => void;
 }
 
-export function QuitConfirmModal({ open, onClose }: QuitConfirmModalProps) {
-  const { accounts, apiClient, stopSession } = useDemo();
+export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmModalProps) {
+  const { accounts, apiClient, stopSession, flushPersistedState } = useDemo();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +53,9 @@ export function QuitConfirmModal({ open, onClose }: QuitConfirmModalProps) {
     onClose();
   };
 
-  const confirmAndQuit = () => {
+  const confirmAndQuit = (stoppedTargets?: Array<{ accountId: string; sessionName: string }>) => {
+    onBeforeQuit?.();
+    flushPersistedState(stoppedTargets?.length ? { excludeSessions: stoppedTargets } : undefined);
     void getPlatformBridge().confirmQuit();
     onClose();
   };
@@ -85,7 +88,7 @@ export function QuitConfirmModal({ open, onClose }: QuitConfirmModalProps) {
       setBusy(false);
       return;
     }
-    confirmAndQuit();
+    confirmAndQuit(targets);
   };
 
   const allSelected = sessions.length > 0 && selected.size === sessions.length;

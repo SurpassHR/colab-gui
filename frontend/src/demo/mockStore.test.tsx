@@ -1,7 +1,19 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { DemoProvider, useDemo } from './mockStore';
-import type { AppTemplate, DeploymentInfo, FileEntry, ForwardRule, SessionInfo, TerminalInfo } from '../api/types';
+import { loadLastStateSnapshot, saveLastStateSnapshot } from './stateSnapshot';
+import type {
+  Account,
+  AppSettings,
+  AppTemplate,
+  DeploymentInfo,
+  FileEntry,
+  ForwardRule,
+  SessionInfo,
+  TelemetrySnapshot,
+  TerminalInfo,
+  UsageInfo,
+} from '../api/types';
 
 function jsonResp(data: unknown, status = 200) {
   return Promise.resolve({
@@ -13,6 +25,7 @@ function jsonResp(data: unknown, status = 200) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  window.localStorage.clear();
   delete (window as { colabDesktop?: unknown }).colabDesktop;
 });
 
@@ -507,5 +520,274 @@ describe('DemoProvider standalone mock templates & deployments', () => {
 
     const canceledDep = result.current.deployments.find((d) => d.deployId === deployId);
     expect(canceledDep?.status).toBe('canceled');
+  });
+});
+
+describe('DemoProvider last-exit snapshot & progressive hydration', () => {
+  const CACHED_SETTINGS: AppSettings = {
+    proxyUrl: 'http://127.0.0.1:7890',
+    colabBinaryPath: '/usr/local/bin/colab',
+    defaultMountPath: '/content/drive',
+    autoForwardPorts: false,
+    authBrowserMode: 'chrome',
+    terminalShell: 'zsh',
+    terminalAutoInstallZsh: true,
+    terminalAutoInstallOhMyZsh: true,
+    terminalLocale: 'C.UTF-8',
+    terminalFont: 'JetBrains Mono',
+    terminalFallbackFont: 'PingFang SC',
+    terminalFontSize: 13,
+    showWelcomePage: false,
+  };
+
+  const CACHED_SESSION: SessionInfo = {
+    name: 'cached-gpu',
+    accountId: 'acc-1',
+    accelerator: 'A100',
+    highMem: true,
+    status: 'running',
+    driveMounted: true,
+    mountPath: '/content/drive',
+    uptimeMinutes: 42,
+    webUrl: 'https://colab.research.google.com/notebooks/empty.ipynb',
+  };
+
+  const CACHED_ACCOUNT: Account = {
+    id: 'acc-1',
+    email: 'cached@gmail.com',
+    displayName: 'Cached User',
+    initials: 'CU',
+    avatarColor: '#f59e0b',
+    usage: {
+      paidComputeUnitsBalance: 88.5,
+      consumptionRateHourly: 11.77,
+      assignmentsCount: 1,
+      fetchedAt: '2027-01-01T00:00:00.000Z',
+    },
+    sessions: [CACHED_SESSION],
+  };
+
+  const CACHED_TELEMETRY: TelemetrySnapshot = {
+    cpuPercent: 31,
+    memUsedGB: 14.2,
+    memTotalGB: 83.5,
+    gpuAvailable: true,
+    gpuName: 'NVIDIA A100-SXM4-40GB',
+    gpuUtilPercent: 55,
+    gpuMemUsedMB: 12000,
+    gpuMemTotalMB: 40960,
+    diskUsedGB: 22.1,
+    diskTotalGB: 166.8,
+    colabTxKBps: 500,
+    colabRxKBps: 1200,
+    colabOnline: true,
+    colabLatencyMs: 28,
+    proxyActive: true,
+  };
+
+  function seedSnapshot() {
+    saveLastStateSnapshot({
+      accounts: [CACHED_ACCOUNT],
+      activeAccountId: 'acc-1',
+      activeSessionName: 'cached-gpu',
+      settings: CACHED_SETTINGS,
+      forwards: [
+        {
+          id: 'fwd-cached',
+          accountId: 'acc-1',
+          sessionName: 'cached-gpu',
+          remotePort: 8188,
+          localPort: 8188,
+          bindAddress: '127.0.0.1',
+          label: 'ComfyUI',
+          status: 'active',
+        },
+      ],
+      detectedBySession: {
+        'acc-1::cached-gpu': [{ port: 8188, process: 'python', protocol: 'tcp', source: 'ss' }],
+      },
+      filesBySession: {
+        'acc-1::cached-gpu': [{ name: 'train.py', path: '/content/train.py', type: 'file', size: 1024 }],
+      },
+      telemetry: CACHED_TELEMETRY,
+      templates: [],
+      deployments: [],
+    });
+  }
+
+  test('restores cached snapshot immediately before backend connects', () => {
+    seedSnapshot();
+    const neverResolves = new Promise<{ apiBaseUrl: string; token: string }>(() => {});
+    (window as { colabDesktop?: unknown }).colabDesktop = {
+      getBackendConfig: () => neverResolves,
+      openAuthWindow: async () => {},
+      openColabWeb: async () => {},
+      openExternalUrl: () => {},
+    };
+
+    const { result } = renderHook(() => useDemo(), {
+      wrapper: ({ children }) => <DemoProvider>{children}</DemoProvider>,
+    });
+
+    expect(result.current.isDesktopMode).toBe(true);
+    expect(result.current.isLiveMode).toBe(false);
+    expect(result.current.isSyncing).toBe(true);
+    expect(result.current.hasCachedSettings).toBe(true);
+    expect(result.current.accounts).toHaveLength(1);
+    expect(result.current.accounts[0].usage.paidComputeUnitsBalance).toBe(88.5);
+    expect(result.current.activeAccountId).toBe('acc-1');
+    expect(result.current.activeSessionName).toBe('cached-gpu');
+    expect(result.current.settings.showWelcomePage).toBe(false);
+    expect(result.current.telemetry.gpuName).toBe('NVIDIA A100-SXM4-40GB');
+    expect(result.current.forwards.map((f) => f.id)).toEqual(['fwd-cached']);
+    expect(result.current.fileTree.map((f) => f.name)).toEqual(['train.py']);
+  });
+
+  test('progressive two-phase hydration preserves cached state while slow endpoints resolve', async () => {
+    seedSnapshot();
+
+    let resolveUsage!: (u: UsageInfo) => void;
+    let resolveSessions!: (s: SessionInfo[]) => void;
+    const usagePromise = new Promise<UsageInfo>((r) => {
+      resolveUsage = r;
+    });
+    const sessionsPromise = new Promise<SessionInfo[]>((r) => {
+      resolveSessions = r;
+    });
+
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith('/api/health')) return jsonResp({ ok: true });
+      if (url.endsWith('/api/accounts')) {
+        return jsonResp([{ id: 'acc-1', email: 'cached@gmail.com', displayName: 'Cached User' }]);
+      }
+      if (url.endsWith('/api/settings')) return jsonResp(CACHED_SETTINGS);
+      if (url.endsWith('/api/browser-import/profiles')) return new Promise(() => {});
+      if (url.endsWith('/api/terminals')) return jsonResp([]);
+      if (url.endsWith('/api/templates')) return jsonResp([]);
+      if (url.endsWith('/api/deployments')) return jsonResp([]);
+      if (url.includes('/api/accounts/acc-1/usage')) {
+        return usagePromise.then((u) => ({ ok: true, status: 200, json: async () => u }));
+      }
+      if (url.endsWith('/api/accounts/acc-1/sessions')) {
+        return sessionsPromise.then((s) => ({ ok: true, status: 200, json: async () => s }));
+      }
+      if (url.includes('/files')) return jsonResp([]);
+      if (url.includes('/ports')) return jsonResp({ forwards: [], detected: [] });
+      return jsonResp({});
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('EventSource', class {
+      addEventListener() {}
+      close() {}
+    });
+    vi.stubGlobal('WebSocket', class {
+      onmessage = null;
+      close() {}
+    });
+    (window as { colabDesktop?: unknown }).colabDesktop = {
+      getBackendConfig: async () => ({ apiBaseUrl: 'http://127.0.0.1:43210', token: 'tok' }),
+      openAuthWindow: async () => {},
+      openColabWeb: async () => {},
+      openExternalUrl: () => {},
+    };
+
+    const { result } = renderHook(() => useDemo(), {
+      wrapper: ({ children }) => <DemoProvider>{children}</DemoProvider>,
+    });
+
+    // Phase 1 completes immediately without waiting for browser profiles, usage, or sessions
+    await waitFor(() => {
+      expect(result.current.isLiveMode).toBe(true);
+      expect(result.current.settingsLoaded).toBe(true);
+    });
+    expect(result.current.isSyncing).toBe(true);
+    expect(result.current.accounts[0].usage.paidComputeUnitsBalance).toBe(88.5);
+    expect(result.current.accounts[0].sessions.map((s) => s.name)).toEqual(['cached-gpu']);
+
+    // Resolve usage independently
+    await act(async () => {
+      resolveUsage({
+        paidComputeUnitsBalance: 77.25,
+        consumptionRateHourly: 11.77,
+        assignmentsCount: 1,
+        fetchedAt: new Date().toISOString(),
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.accounts[0].usage.paidComputeUnitsBalance).toBe(77.25);
+    });
+    expect(result.current.isSyncing).toBe(true);
+
+    // Resolve sessions independently
+    await act(async () => {
+      resolveSessions([
+        { ...CACHED_SESSION, name: 'live-gpu' },
+      ]);
+    });
+    await waitFor(() => {
+      expect(result.current.accounts[0].sessions.map((s) => s.name)).toEqual(['live-gpu']);
+      expect(result.current.activeSessionName).toBe('live-gpu');
+      expect(result.current.isSyncing).toBe(false);
+    });
+  });
+
+  test('preserves cached usage and sessions on transient backend errors and excludes stopped sessions on flush', async () => {
+    seedSnapshot();
+
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith('/api/health')) return jsonResp({ ok: true });
+      if (url.endsWith('/api/accounts')) {
+        return jsonResp([{ id: 'acc-1', email: 'cached@gmail.com', displayName: 'Cached User' }]);
+      }
+      if (url.endsWith('/api/settings')) return jsonResp(CACHED_SETTINGS);
+      if (url.endsWith('/api/browser-import/profiles')) return jsonResp([]);
+      if (url.endsWith('/api/terminals')) return jsonResp([]);
+      if (url.endsWith('/api/templates')) return jsonResp([]);
+      if (url.endsWith('/api/deployments')) return jsonResp([]);
+      if (url.includes('/api/accounts/acc-1/usage')) return jsonResp({ error: 'timeout' }, 502);
+      if (url.endsWith('/api/accounts/acc-1/sessions')) return jsonResp({ error: 'offline' }, 500);
+      if (url.includes('/files')) return jsonResp([]);
+      if (url.includes('/ports')) return jsonResp({ forwards: [], detected: [] });
+      return jsonResp({});
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('EventSource', class {
+      addEventListener() {}
+      close() {}
+    });
+    vi.stubGlobal('WebSocket', class {
+      onmessage = null;
+      close() {}
+    });
+    (window as { colabDesktop?: unknown }).colabDesktop = {
+      getBackendConfig: async () => ({ apiBaseUrl: 'http://127.0.0.1:43210', token: 'tok' }),
+      openAuthWindow: async () => {},
+      openColabWeb: async () => {},
+      openExternalUrl: () => {},
+    };
+
+    const { result } = renderHook(() => useDemo(), {
+      wrapper: ({ children }) => <DemoProvider>{children}</DemoProvider>,
+    });
+
+    await waitFor(() => {
+      expect(result.current.isLiveMode).toBe(true);
+      expect(result.current.isSyncing).toBe(false);
+    });
+    expect(result.current.accounts[0].usage.paidComputeUnitsBalance).toBe(88.5);
+    expect(result.current.accounts[0].sessions.map((s) => s.name)).toEqual(['cached-gpu']);
+
+    act(() => {
+      result.current.flushPersistedState({
+        excludeSessions: [{ accountId: 'acc-1', sessionName: 'cached-gpu' }],
+      });
+    });
+
+    const persisted = loadLastStateSnapshot();
+    expect(persisted).not.toBeNull();
+    expect(persisted!.accounts[0].sessions).toEqual([]);
+    expect(persisted!.activeSessionName).toBe('');
   });
 });

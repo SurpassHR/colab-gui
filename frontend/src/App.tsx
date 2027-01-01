@@ -17,6 +17,7 @@ import {
 import { BrandIcon } from './components/BrandIcon';
 import type { DeploymentInfo, FileEntry, PanelKind, UpdateStatus } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
+import { loadClosedPanels, saveClosedPanels } from './demo/stateSnapshot';
 import { getPlatformBridge } from './platform/bridge';
 import { applyPreset, loadSavedLayout, PANEL_META, PANEL_MIN_SIZE, saveLayout } from './layout/presets';
 import { AccountsPanel } from './panels/AccountsPanel';
@@ -116,6 +117,9 @@ const tabComponents = { panelTab: PanelTab };
 function Workbench() {
   const {
     isLiveMode,
+    isDesktopMode,
+    isSyncing,
+    hasCachedSettings,
     accounts,
     activeAccount,
     activeSession,
@@ -126,12 +130,19 @@ function Workbench() {
     settings,
     settingsLoaded,
     dismissToast,
+    flushPersistedState,
   } = useDemo();
 
   const apiRef = useRef<DockviewApi | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const terminalsRef = useRef(terminals);
   terminalsRef.current = terminals;
+  const settingsLoadedRef = useRef(settingsLoaded);
+  settingsLoadedRef.current = settingsLoaded;
+  const hasCachedSettingsRef = useRef(hasCachedSettings);
+  hasCachedSettingsRef.current = hasCachedSettings;
+  const initialLayoutKindRef = useRef<'welcome' | 'saved' | null>(null);
+  const reconciledSettingsRef = useRef(false);
   const openingSessionsRef = useRef<Set<string>>(new Set());
   const dismissedTerminalIdsRef = useRef<Set<string>>(new Set());
   const startupAppliedRef = useRef(false);
@@ -143,7 +154,9 @@ function Workbench() {
   const [newSessionAccountId, setNewSessionAccountId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
-  const [closedPanels, setClosedPanels] = useState<Set<PanelKind>>(new Set());
+  const [closedPanels, setClosedPanels] = useState<Set<PanelKind>>(() =>
+    isDesktopMode ? loadClosedPanels() : new Set<PanelKind>(),
+  );
   const [openPanelKinds, setOpenPanelKinds] = useState<Set<PanelKind>>(new Set());
   const [dockviewReady, setDockviewReady] = useState(false);
   const [quitConfirmOpen, setQuitConfirmOpen] = useState(false);
@@ -368,48 +381,87 @@ function Workbench() {
     panel.api.setTitle(`${activeSession.name} · ${settings.terminalShell}`);
   }, [dockviewReady, settingsLoaded, activeAccount?.id, activeAccount, activeSession?.name, activeSession, terminals, settings.terminalShell, settings.showWelcomePage]);
 
+  const collectPendingRestorePanels = useCallback(
+    (api: DockviewApi) => {
+      const candidates = accounts.flatMap((account) =>
+        account.sessions
+          .filter((session) => !session.remoteOnly)
+          .map((session) => ({ accountId: account.id, sessionName: session.name })),
+      );
+      for (const panel of api.panels) {
+        if (panel.view.contentComponent !== 'terminal') continue;
+        if (pendingRestorePanelsRef.current.has(panel.id) || restoringPanelsRef.current.has(panel.id)) {
+          continue;
+        }
+        const params = panel.params as
+          | { terminalId?: string; accountId?: string; sessionName?: string }
+          | undefined;
+        if (params?.terminalId && terminalsRef.current.some((t) => t.id === params.terminalId)) {
+          continue;
+        }
+        let accountId = params?.accountId;
+        let sessionName = params?.sessionName;
+        if (!accountId || !sessionName) {
+          const titleMatch = (panel.title ?? '').match(/^(.+?)\s+·\s+(?:zsh|bash)$/);
+          const titleName = titleMatch?.[1];
+          if (titleName) {
+            const match =
+              candidates.find(
+                (c) => c.accountId === activeAccount?.id && c.sessionName === titleName,
+              ) ?? candidates.find((c) => c.sessionName === titleName);
+            if (match) {
+              accountId = match.accountId;
+              sessionName = match.sessionName;
+            }
+          }
+        }
+        if (accountId && sessionName) {
+          pendingRestorePanelsRef.current.set(panel.id, { accountId, sessionName });
+        }
+      }
+    },
+    [accounts, activeAccount?.id],
+  );
+
+  // Mount Dockview layout immediately when Dockview is ready without blocking on backend settings.
   useEffect(() => {
-    if (!dockviewReady || !settingsLoaded || startupAppliedRef.current) return;
+    if (!dockviewReady || startupAppliedRef.current) return;
     const api = apiRef.current;
     if (!api) return;
     startupAppliedRef.current = true;
-    if (settings.showWelcomePage) {
+    if (hasCachedSettings && settings.showWelcomePage) {
       applyPreset(api);
+      initialLayoutKindRef.current = 'welcome';
       return;
     }
     loadSavedLayout(api, window.localStorage);
-    const candidates = accounts.flatMap((account) =>
-      account.sessions
-        .filter((session) => !session.remoteOnly)
-        .map((session) => ({ accountId: account.id, sessionName: session.name })),
-    );
-    for (const panel of api.panels) {
-      if (panel.view.contentComponent !== 'terminal') continue;
-      const params = panel.params as
-        | { terminalId?: string; accountId?: string; sessionName?: string }
-        | undefined;
-      let accountId = params?.accountId;
-      let sessionName = params?.sessionName;
-      if (!accountId || !sessionName) {
-        const titleMatch = (panel.title ?? '').match(/^(.+?)\s+·\s+(?:zsh|bash)$/);
-        const titleName = titleMatch?.[1];
-        if (titleName) {
-          const match =
-            candidates.find(
-              (c) => c.accountId === activeAccount?.id && c.sessionName === titleName,
-            ) ?? candidates.find((c) => c.sessionName === titleName);
-          if (match) {
-            accountId = match.accountId;
-            sessionName = match.sessionName;
-          }
-        }
-      }
-      if (accountId && sessionName) {
-        pendingRestorePanelsRef.current.set(panel.id, { accountId, sessionName });
+    initialLayoutKindRef.current = 'saved';
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dockviewReady]);
+
+  // Reconcile layout once live settings arrive and collect terminal tabs to restore.
+  useEffect(() => {
+    if (!dockviewReady || !settingsLoaded || !startupAppliedRef.current) return;
+    const api = apiRef.current;
+    if (!api) return;
+    if (!reconciledSettingsRef.current) {
+      reconciledSettingsRef.current = true;
+      if (!hasCachedSettings && settings.showWelcomePage && initialLayoutKindRef.current === 'saved') {
+        applyPreset(api);
+        initialLayoutKindRef.current = 'welcome';
+        return;
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dockviewReady, settingsLoaded]);
+    if (!settings.showWelcomePage) {
+      collectPendingRestorePanels(api);
+    }
+  }, [
+    dockviewReady,
+    settingsLoaded,
+    hasCachedSettings,
+    settings.showWelcomePage,
+    collectPendingRestorePanels,
+  ]);
 
   useEffect(() => {
     if (!isLiveMode || !dockviewReady || !settingsLoaded || !startupAppliedRef.current) return;
@@ -497,12 +549,18 @@ function Workbench() {
     });
 
     event.api.onDidLayoutChange(() => {
+      if (!settingsLoadedRef.current && !hasCachedSettingsRef.current) return;
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
         if (apiRef.current) saveLayout(apiRef.current);
       }, 300);
     });
   }, []);
+
+  useEffect(() => {
+    if (!isDesktopMode) return;
+    saveClosedPanels(closedPanels);
+  }, [isDesktopMode, closedPanels]);
 
   useEffect(() => {
     const api = apiRef.current;
@@ -520,13 +578,15 @@ function Workbench() {
   useEffect(() => {
     return getPlatformBridge().onQuitRequested(() => {
       if (!hasRunningSessions) {
+        if (apiRef.current) saveLayout(apiRef.current);
+        flushPersistedState();
         setQuitConfirmOpen(false);
         void getPlatformBridge().confirmQuit();
         return;
       }
       setQuitConfirmOpen(true);
     });
-  }, [hasRunningSessions]);
+  }, [hasRunningSessions, flushPersistedState]);
 
   useEffect(() => {
     return getPlatformBridge().onUpdateStatus((status) => {
@@ -647,9 +707,19 @@ function Workbench() {
             <span className="text-[13px] font-semibold tracking-tight text-text-primary">
               Colab GUI
             </span>
-            {!isLiveMode && (
+            {!isDesktopMode && !isLiveMode && (
               <span className="rounded bg-amber-soft px-1.5 py-0.5 text-[10px] font-medium text-amber-accent">
                 前端 Demo
+              </span>
+            )}
+            {isDesktopMode && !isLiveMode && (
+              <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-text-muted">
+                连接中…
+              </span>
+            )}
+            {isDesktopMode && isLiveMode && isSyncing && (
+              <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] font-medium text-text-muted">
+                同步中…
               </span>
             )}
           </div>
@@ -793,7 +863,13 @@ function Workbench() {
           return getPlatformBridge().checkForUpdates();
         }}
       />
-      <QuitConfirmModal open={quitConfirmOpen} onClose={() => setQuitConfirmOpen(false)} />
+      <QuitConfirmModal
+        open={quitConfirmOpen}
+        onClose={() => setQuitConfirmOpen(false)}
+        onBeforeQuit={() => {
+          if (apiRef.current) saveLayout(apiRef.current);
+        }}
+      />
 
       <UpdatePrompt
         status={updateStatus}

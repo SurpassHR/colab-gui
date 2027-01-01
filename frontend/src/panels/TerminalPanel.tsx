@@ -21,6 +21,7 @@ interface TerminalPanelProps {
 export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal }: TerminalPanelProps) {
   const {
     isLiveMode,
+    isDesktopMode,
     apiClient,
     terminals,
     accounts,
@@ -266,7 +267,7 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
         .filter((session) => !session.remoteOnly)
         .map((session) => ({ account, session })),
     );
-    if (isLiveMode && onOpenSessionTerminal && activeSessions.length > 0) {
+    if ((isLiveMode || isDesktopMode) && onOpenSessionTerminal && activeSessions.length > 0) {
       return (
         <div className="workbench-scroll flex h-full flex-col items-center justify-center overflow-y-auto bg-[#101318] p-6 text-text-primary">
           <div className="w-full max-w-xl space-y-4">
@@ -316,7 +317,7 @@ export function TerminalPanel({ terminalId, onTerminated, onOpenSessionTerminal 
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-[#101318] p-4 text-center text-xs text-text-muted">
         <p>
-          {isLiveMode
+          {(isLiveMode || isDesktopMode)
             ? '当前没有活动会话，请先在左侧账号面板创建或接管会话。'
             : '该终端会话已结束，可从左侧账号会话面板重新打开。'}
         </p>

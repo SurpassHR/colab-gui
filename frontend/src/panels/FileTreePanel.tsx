@@ -32,6 +32,7 @@ interface FileTreePanelProps {
 export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
   const {
     isLiveMode,
+    isDesktopMode,
     apiClient,
     activeAccount,
     activeSession,
@@ -309,7 +310,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
       <div className="flex items-center justify-between gap-2 bg-[#151920] px-3 py-2">
         <span className="truncate font-mono text-xs text-text-secondary">/content</span>
         <div className="flex shrink-0 items-center gap-1">
-          {isLiveMode ? (
+          {isLiveMode || isDesktopMode ? (
             <>
               <input
                 ref={fileInputRef}
@@ -320,7 +321,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
               />
               <button
                 type="button"
-                disabled={!activeSession || activeSession.remoteOnly}
+                disabled={!isLiveMode || !activeSession || activeSession.remoteOnly}
                 onClick={() => fileInputRef.current?.click()}
                 title="上传本地文件到 /content"
                 aria-label="上传本地文件到 /content"
@@ -371,7 +372,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
       <div className="workbench-scroll flex-1 overflow-y-auto p-1.5">
         {fileTree.length === 0 ? (
           <div className="px-3 py-6 text-center text-[11px] text-text-muted">
-            {isLiveMode && (!activeSession || activeSession.remoteOnly)
+            {(isLiveMode || isDesktopMode) && (!activeSession || activeSession.remoteOnly)
               ? '选择运行中的会话后将自动加载 /content 目录'
               : '目录为空，可拖入文件上传或点击右上角刷新'}
           </div>

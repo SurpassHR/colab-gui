@@ -52,6 +52,7 @@ export function AccountsPanel({
   const {
     accounts,
     deployments,
+    isSyncing,
     activeAccountId,
     activeSessionName,
     selectSession,
@@ -88,7 +89,7 @@ export function AccountsPanel({
             title="刷新全部 Compute Units 额度"
             className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin text-amber-accent' : ''}`} />
           </button>
           <button
             type="button"

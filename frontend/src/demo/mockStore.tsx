@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiClient } from '../api/client';
 import { getPlatformBridge } from '../platform/bridge';
+import {
+  loadLastStateSnapshot,
+  saveLastStateSnapshot,
+  type PersistedWorkbenchState,
+} from './stateSnapshot';
 import type {
   Accelerator,
   Account,
@@ -474,8 +479,89 @@ interface UploadProgress {
   percent: number;
 }
 
+const DEFAULT_SETTINGS: AppSettings = {
+  proxyUrl: '',
+  colabBinaryPath: '',
+  defaultMountPath: '/content/drive',
+  autoForwardPorts: false,
+  authBrowserMode: 'chrome',
+  terminalShell: 'zsh',
+  terminalAutoInstallZsh: true,
+  terminalAutoInstallOhMyZsh: true,
+  terminalLocale: 'C.UTF-8',
+  terminalFont: 'JetBrains Mono',
+  terminalFallbackFont: 'PingFang SC',
+  terminalFontSize: 12.5,
+  showWelcomePage: true,
+};
+
+const EMPTY_TELEMETRY: TelemetrySnapshot = {
+  cpuPercent: 0,
+  memUsedGB: 0,
+  memTotalGB: 0,
+  gpuAvailable: false,
+  gpuName: '',
+  gpuUtilPercent: 0,
+  gpuMemUsedMB: 0,
+  gpuMemTotalMB: 0,
+  diskUsedGB: 0,
+  diskTotalGB: 0,
+  colabTxKBps: 0,
+  colabRxKBps: 0,
+  colabOnline: false,
+  colabLatencyMs: 0,
+  proxyActive: false,
+  mcp: {
+    enabled: true,
+    endpoint: '/mcp',
+    transport: 'streamable-http',
+    discoveryFile: '~/.config/colab-gui/desktop.json',
+    discoveryReady: false,
+    binaryPath: '/Users/you/Projects/colab-gui/backend/bin/colab-gui-server',
+    toolCount: 31,
+    requestCount: 0,
+    initialized: false,
+    clients: [],
+  },
+};
+
+const DEMO_TELEMETRY: TelemetrySnapshot = {
+  cpuPercent: 38,
+  memUsedGB: 24.6,
+  memTotalGB: 83.5,
+  gpuAvailable: true,
+  gpuName: 'NVIDIA A100-SXM4-40GB',
+  gpuUtilPercent: 72,
+  gpuMemUsedMB: 26840,
+  gpuMemTotalMB: 40960,
+  diskUsedGB: 48.2,
+  diskTotalGB: 166.8,
+  colabTxKBps: 1180,
+  colabRxKBps: 4860,
+  colabOnline: true,
+  colabLatencyMs: 39,
+  proxyActive: true,
+  mcp: {
+    enabled: true,
+    endpoint: 'http://127.0.0.1:18765/mcp',
+    transport: 'streamable-http',
+    discoveryFile: '~/.config/colab-gui/desktop.json',
+    discoveryReady: true,
+    binaryPath: '/Users/you/Projects/colab-gui/backend/bin/colab-gui-server',
+    toolCount: 31,
+    requestCount: 12,
+    initialized: true,
+    clients: [{ name: 'demo-agent', version: '1.0.0', lastSeen: new Date().toISOString() }],
+    lastMethod: 'tools/call',
+    lastRequestAt: new Date().toISOString(),
+  },
+};
+
 interface DemoContextValue {
   isLiveMode: boolean;
+  isDesktopMode: boolean;
+  isSyncing: boolean;
+  hasCachedSettings: boolean;
   apiClient: ApiClient | null;
   accounts: Account[];
   browserProfiles: BrowserProfile[];
@@ -536,6 +622,9 @@ interface DemoContextValue {
   updateSettings: (next: Partial<AppSettings>) => void;
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
+  flushPersistedState: (opts?: {
+    excludeSessions?: Array<{ accountId: string; sessionName: string }>;
+  }) => void;
 }
 
 const DemoContext = createContext<DemoContextValue | null>(null);
@@ -545,29 +634,42 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     typeof window !== 'undefined' && Boolean(new URLSearchParams(window.location.search).get('api'));
   const isDesktopInitial =
     typeof window !== 'undefined' && (Boolean(window.colabDesktop) || hasLiveApiParam);
+  const initialSnapshotRef = useRef<PersistedWorkbenchState | null | undefined>(undefined);
+  if (initialSnapshotRef.current === undefined) {
+    initialSnapshotRef.current = isDesktopInitial ? loadLastStateSnapshot() : null;
+  }
+  const cached = initialSnapshotRef.current;
+  const hasCachedSettings = Boolean(isDesktopInitial && cached?.settings);
   const [apiClient, setApiClient] = useState<ApiClient | null>(null);
   const apiClientRef = useRef<ApiClient | null>(null);
   apiClientRef.current = apiClient;
+  const [isSyncing, setIsSyncing] = useState(isDesktopInitial);
+  const syncSeqRef = useRef(0);
+  const hasLiveDataRef = useRef(false);
   const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>(
     isDesktopInitial ? [] : INITIAL_BROWSER_PROFILES,
   );
   const [accounts, setAccounts] = useState<Account[]>(
-    isDesktopInitial ? [] : INITIAL_ACCOUNTS,
+    isDesktopInitial ? (cached?.accounts ?? []) : INITIAL_ACCOUNTS,
   );
-  const [activeAccountId, setActiveAccountId] = useState(isDesktopInitial ? '' : 'acc-alice');
-  const [activeSessionName, setActiveSessionName] = useState(isDesktopInitial ? '' : 'train-a100');
+  const [activeAccountId, setActiveAccountId] = useState(
+    isDesktopInitial ? (cached?.activeAccountId ?? '') : 'acc-alice',
+  );
+  const [activeSessionName, setActiveSessionName] = useState(
+    isDesktopInitial ? (cached?.activeSessionName ?? '') : 'train-a100',
+  );
   const [terminals, setTerminals] = useState<TerminalInfo[]>(
     isDesktopInitial ? [] : INITIAL_TERMINALS,
   );
   const [forwards, setForwards] = useState<ForwardRule[]>(
-    isDesktopInitial ? [] : INITIAL_FORWARDS,
+    isDesktopInitial ? (cached?.forwards ?? []) : INITIAL_FORWARDS,
   );
   const [detectedBySession, setDetectedBySession] = useState<Record<string, DetectedPort[]>>(
-    isDesktopInitial ? {} : INITIAL_DETECTED_PORTS,
+    isDesktopInitial ? (cached?.detectedBySession ?? {}) : INITIAL_DETECTED_PORTS,
   );
   const [filesBySession, setFilesBySession] = useState<Record<string, FileEntry[]>>(() =>
     isDesktopInitial
-      ? {}
+      ? (cached?.filesBySession ?? {})
       : {
           [sessionKey('acc-alice', 'train-a100')]: makeBaseFiles(true),
           [sessionKey('acc-alice', 'eval-t4')]: makeBaseFiles(false),
@@ -578,9 +680,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const [mountJob, setMountJob] = useState<DriveMountJob | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [templates, setTemplates] = useState<AppTemplate[]>(
-    isDesktopInitial ? [] : [DEFAULT_COMFYUI_TEMPLATE],
+    isDesktopInitial ? (cached?.templates ?? []) : [DEFAULT_COMFYUI_TEMPLATE],
   );
-  const [deployments, setDeployments] = useState<DeploymentInfo[]>([]);
+  const [deployments, setDeployments] = useState<DeploymentInfo[]>(
+    isDesktopInitial ? (cached?.deployments ?? []) : [],
+  );
   const templatesRef = useRef<AppTemplate[]>(templates);
   templatesRef.current = templates;
   const deploymentsRef = useRef<DeploymentInfo[]>(deployments);
@@ -589,90 +693,120 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   accountsRef.current = accounts;
   const forwardsRef = useRef<ForwardRule[]>(forwards);
   forwardsRef.current = forwards;
+  const activeAccountIdRef = useRef(activeAccountId);
+  activeAccountIdRef.current = activeAccountId;
+  const activeSessionNameRef = useRef(activeSessionName);
+  activeSessionNameRef.current = activeSessionName;
   const mockDeployLogsRef = useRef<Map<string, string[]>>(new Map());
   const mockDeployTimersRef = useRef<Map<string, number[]>>(new Map());
   const mockDeployOwnedForwardsRef = useRef<Map<string, string[]>>(new Map());
   const mockDeploySecretsRef = useRef<Map<string, string[]>>(new Map());
-  const [settings, setSettings] = useState<AppSettings>({
-    proxyUrl: '',
-    colabBinaryPath: '',
-    defaultMountPath: '/content/drive',
-    autoForwardPorts: false,
-    authBrowserMode: 'chrome',
-    terminalShell: 'zsh',
-    terminalAutoInstallZsh: true,
-    terminalAutoInstallOhMyZsh: true,
-    terminalLocale: 'C.UTF-8',
-    terminalFont: 'JetBrains Mono',
-    terminalFallbackFont: 'PingFang SC',
-    terminalFontSize: 12.5,
-    showWelcomePage: true,
-  });
+  const [settings, setSettings] = useState<AppSettings>(() =>
+    isDesktopInitial && cached?.settings
+      ? { ...DEFAULT_SETTINGS, ...cached.settings }
+      : DEFAULT_SETTINGS,
+  );
   const [settingsLoaded, setSettingsLoaded] = useState(!isDesktopInitial);
 
-  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(() =>
     isDesktopInitial
-      ? {
-          cpuPercent: 0,
-          memUsedGB: 0,
-          memTotalGB: 0,
-          gpuAvailable: false,
-          gpuName: '',
-          gpuUtilPercent: 0,
-          gpuMemUsedMB: 0,
-          gpuMemTotalMB: 0,
-          diskUsedGB: 0,
-          diskTotalGB: 0,
-          colabTxKBps: 0,
-          colabRxKBps: 0,
-          colabOnline: false,
-          colabLatencyMs: 0,
-          proxyActive: false,
-          mcp: {
-            enabled: true,
-            endpoint: '/mcp',
-            transport: 'streamable-http',
-            discoveryFile: '~/.config/colab-gui/desktop.json',
-            discoveryReady: false,
-            binaryPath: '/Users/you/Projects/colab-gui/backend/bin/colab-gui-server',
-            toolCount: 31,
-            requestCount: 0,
-            initialized: false,
-            clients: [],
-          },
-        }
-      : {
-          cpuPercent: 38,
-          memUsedGB: 24.6,
-          memTotalGB: 83.5,
-          gpuAvailable: true,
-          gpuName: 'NVIDIA A100-SXM4-40GB',
-          gpuUtilPercent: 72,
-          gpuMemUsedMB: 26840,
-          gpuMemTotalMB: 40960,
-          diskUsedGB: 48.2,
-          diskTotalGB: 166.8,
-          colabTxKBps: 1180,
-          colabRxKBps: 4860,
-          colabOnline: true,
-          colabLatencyMs: 39,
-          proxyActive: true,
-          mcp: {
-            enabled: true,
-            endpoint: 'http://127.0.0.1:18765/mcp',
-            transport: 'streamable-http',
-            discoveryFile: '~/.config/colab-gui/desktop.json',
-            discoveryReady: true,
-            binaryPath: '/Users/you/Projects/colab-gui/backend/bin/colab-gui-server',
-            toolCount: 31,
-            requestCount: 12,
-            initialized: true,
-            clients: [{ name: 'demo-agent', version: '1.0.0', lastSeen: new Date().toISOString() }],
-            lastMethod: 'tools/call',
-            lastRequestAt: new Date().toISOString(),
-          },
-        },
+      ? cached?.telemetry
+        ? { ...EMPTY_TELEMETRY, ...cached.telemetry }
+        : EMPTY_TELEMETRY
+      : DEMO_TELEMETRY,
   );
+
+  const latestPersistStateRef = useRef<Omit<PersistedWorkbenchState, 'version' | 'savedAt'>>({
+    accounts,
+    activeAccountId,
+    activeSessionName,
+    settings,
+    forwards,
+    detectedBySession,
+    filesBySession,
+    telemetry,
+    templates,
+    deployments,
+  });
+  latestPersistStateRef.current = {
+    accounts,
+    activeAccountId,
+    activeSessionName,
+    settings,
+    forwards,
+    detectedBySession,
+    filesBySession,
+    telemetry,
+    templates,
+    deployments,
+  };
+
+  const flushPersistedState = useCallback(
+    (opts?: { excludeSessions?: Array<{ accountId: string; sessionName: string }> }) => {
+      if (!isDesktopInitial || !hasLiveDataRef.current) return;
+      const current = latestPersistStateRef.current;
+      let nextAccounts = current.accounts;
+      let nextActiveSessionName = current.activeSessionName;
+      if (opts?.excludeSessions?.length) {
+        const excluded = new Set(
+          opts.excludeSessions.map((s) => sessionKey(s.accountId, s.sessionName)),
+        );
+        nextAccounts = current.accounts.map((account) => ({
+          ...account,
+          sessions: account.sessions.filter(
+            (session) => !excluded.has(sessionKey(account.id, session.name)),
+          ),
+        }));
+        if (
+          current.activeAccountId &&
+          current.activeSessionName &&
+          excluded.has(sessionKey(current.activeAccountId, current.activeSessionName))
+        ) {
+          nextActiveSessionName = '';
+        }
+      }
+      saveLastStateSnapshot({
+        ...current,
+        accounts: nextAccounts,
+        activeSessionName: nextActiveSessionName,
+      });
+    },
+    [isDesktopInitial],
+  );
+
+  useEffect(() => {
+    if (!isDesktopInitial || !hasLiveDataRef.current) return;
+    const timer = window.setTimeout(() => {
+      flushPersistedState();
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [
+    isDesktopInitial,
+    flushPersistedState,
+    accounts,
+    activeAccountId,
+    activeSessionName,
+    settings,
+    forwards,
+    detectedBySession,
+    filesBySession,
+    telemetry,
+    templates,
+    deployments,
+  ]);
+
+  useEffect(() => {
+    if (!isDesktopInitial) return;
+    const onUnload = () => {
+      flushPersistedState();
+    };
+    window.addEventListener('beforeunload', onUnload);
+    window.addEventListener('pagehide', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      window.removeEventListener('pagehide', onUnload);
+    };
+  }, [isDesktopInitial, flushPersistedState]);
 
   const idCounter = useRef(100);
   const nextId = (prefix: string) => `${prefix}-${idCounter.current++}`;
@@ -749,26 +883,35 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const isLiveMode = apiClient !== null;
 
   const reloadLiveStateWith = useCallback(async (client: ApiClient) => {
-    const [rawAccts, cfg, profiles, liveTerms, liveTemplates, liveDeployments] = await Promise.all([
+    const seq = ++syncSeqRef.current;
+    setIsSyncing(true);
+
+    // Scan browser profiles in the background so disk I/O never delays startup rendering.
+    void client
+      .listBrowserProfiles()
+      .then((profiles) => {
+        if (syncSeqRef.current === seq) {
+          setBrowserProfiles(profiles);
+        }
+      })
+      .catch(() => {});
+
+    // Phase 1: fast local backend endpoints.
+    const [rawAccts, cfg, liveTerms, liveTemplates, liveDeployments] = await Promise.all([
       client.listAccounts(),
       client.getSettings().catch(() => null),
-      client.listBrowserProfiles().catch(() => [] as BrowserProfile[]),
       client.listTerminals().catch(() => [] as TerminalInfo[]),
       client.listTemplates().catch(() => [] as AppTemplate[]),
       client.listDeployments().catch(() => [] as DeploymentInfo[]),
     ]);
+    if (syncSeqRef.current !== seq) return;
+
     const palette = ['#f59e0b', '#2dd4bf', '#38bdf8', '#a78bfa', '#fb7185'];
-    const hydrated: Account[] = await Promise.all(
-      rawAccts.map(async (a, idx) => {
-        const [sessions, usage] = await Promise.all([
-          client.listSessions(a.id).catch(() => [] as SessionInfo[]),
-          client.getUsage(a.id, false).catch(() => ({
-            paidComputeUnitsBalance: 0,
-            consumptionRateHourly: 0,
-            assignmentsCount: 0,
-            fetchedAt: new Date().toISOString(),
-          })),
-        ]);
+    const rawIdSet = new Set(rawAccts.map((a) => a.id));
+    setAccounts((prev) => {
+      const prevById = new Map(prev.map((a) => [a.id, a]));
+      return rawAccts.map((a, idx) => {
+        const existing = prevById.get(a.id);
         const initials = (a.displayName || a.email)
           .split(/[\s._@-]+/)
           .filter(Boolean)
@@ -780,36 +923,103 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           ...a,
           initials: initials || 'GC',
           avatarColor: palette[idx % palette.length],
-          usage,
-          sessions,
+          usage: existing?.usage ?? {
+            paidComputeUnitsBalance: 0,
+            consumptionRateHourly: 0,
+            assignmentsCount: 0,
+            fetchedAt: new Date().toISOString(),
+          },
+          sessions: existing?.sessions ?? [],
         };
-      }),
-    );
-    setAccounts(hydrated);
+      });
+    });
+
     if (cfg) setSettings(cfg);
     setSettingsLoaded(true);
-    setBrowserProfiles(profiles);
     setTemplates(liveTemplates);
     setDeployments(liveDeployments);
     setTerminals((prev) => {
       const seqById = new Map(prev.map((t) => [t.id, t.reconnectSeq]));
       return liveTerms.map((t) => {
-        const seq = seqById.get(t.id);
-        return seq !== undefined ? { ...t, reconnectSeq: seq } : t;
+        const existingSeq = seqById.get(t.id);
+        return existingSeq !== undefined ? { ...t, reconnectSeq: existingSeq } : t;
       });
     });
-    if (hydrated.length > 0) {
-      setActiveAccountId((prev) => {
-        const nextAcct = hydrated.find((a) => a.id === prev) ?? hydrated[0];
-        const localSessions = nextAcct.sessions.filter((s) => !s.remoteOnly);
-        setActiveSessionName((prevSess) =>
-          localSessions.some((s) => s.name === prevSess) ? prevSess : (localSessions[0]?.name ?? ''),
-        );
-        return nextAcct.id;
-      });
-    } else {
+
+    if (rawAccts.length === 0) {
+      activeAccountIdRef.current = '';
+      activeSessionNameRef.current = '';
       setActiveAccountId('');
       setActiveSessionName('');
+    } else if (!activeAccountIdRef.current || !rawIdSet.has(activeAccountIdRef.current)) {
+      const nextAcctId = rawAccts[0].id;
+      const prevAcct = accountsRef.current.find((a) => a.id === nextAcctId);
+      const localSessions = (prevAcct?.sessions ?? []).filter((s) => !s.remoteOnly);
+      const nextSessName = localSessions.some((s) => s.name === activeSessionNameRef.current)
+        ? activeSessionNameRef.current
+        : (localSessions[0]?.name ?? '');
+      activeAccountIdRef.current = nextAcctId;
+      activeSessionNameRef.current = nextSessName;
+      setActiveAccountId(nextAcctId);
+      setActiveSessionName(nextSessName);
+    }
+
+    hasLiveDataRef.current = true;
+
+    // Phase 2: per-account independent network/SSH refreshes.
+    const phase2Promises: Promise<unknown>[] = [];
+    for (const a of rawAccts) {
+      phase2Promises.push(
+        client
+          .listSessions(a.id)
+          .then((sessions) => {
+            if (syncSeqRef.current !== seq) return;
+            setAccounts((prev) =>
+              prev.map((acct) => (acct.id === a.id ? { ...acct, sessions } : acct)),
+            );
+            if (!activeAccountIdRef.current || activeAccountIdRef.current === a.id) {
+              if (!activeAccountIdRef.current) {
+                activeAccountIdRef.current = a.id;
+                setActiveAccountId(a.id);
+              }
+              const localSessions = sessions.filter((s) => !s.remoteOnly);
+              if (!localSessions.some((s) => s.name === activeSessionNameRef.current)) {
+                const nextSess = localSessions[0]?.name ?? '';
+                activeSessionNameRef.current = nextSess;
+                setActiveSessionName(nextSess);
+              }
+            }
+          })
+          .catch(() => {
+            // Preserve existing/cached sessions on transient failures
+          }),
+      );
+      phase2Promises.push(
+        client
+          .getUsage(a.id, false)
+          .then((usage) => {
+            if (syncSeqRef.current !== seq) return;
+            setAccounts((prev) =>
+              prev.map((acct) => (acct.id === a.id ? { ...acct, usage } : acct)),
+            );
+          })
+          .catch(() => {
+            // Preserve existing/cached usage on transient failures
+          }),
+      );
+    }
+
+    await Promise.allSettled(phase2Promises);
+    if (syncSeqRef.current === seq) {
+      if (activeAccountIdRef.current && !activeSessionNameRef.current) {
+        const acct = accountsRef.current.find((a) => a.id === activeAccountIdRef.current);
+        const firstLocal = acct?.sessions.find((s) => !s.remoteOnly);
+        if (firstLocal) {
+          activeSessionNameRef.current = firstLocal.name;
+          setActiveSessionName(firstLocal.name);
+        }
+      }
+      setIsSyncing(false);
     }
   }, []);
 
@@ -833,16 +1043,24 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const cfg = await getPlatformBridge().getBackendConfig();
-      if (!cfg || cancelled) return;
-      const client = new ApiClient(cfg);
       try {
+        const cfg = await getPlatformBridge().getBackendConfig();
+        if (cancelled) return;
+        if (!cfg) {
+          setIsSyncing(false);
+          setSettingsLoaded(true);
+          return;
+        }
+        const client = new ApiClient(cfg);
         await client.health();
         if (cancelled) return;
         setApiClient(client);
         await reloadLiveStateWith(client);
       } catch {
-        // Stay in standalone Demo mode if backend is unreachable
+        if (!cancelled) {
+          setIsSyncing(false);
+          setSettingsLoaded(true);
+        }
       }
     })();
     return () => {
@@ -2177,6 +2395,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
 
   const value: DemoContextValue = {
     isLiveMode,
+    isDesktopMode: isDesktopInitial,
+    isSyncing,
+    hasCachedSettings,
     apiClient,
     accounts,
     browserProfiles,
@@ -2228,6 +2449,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     updateSettings,
     pushToast,
     dismissToast,
+    flushPersistedState,
   };
 
   return <DemoContext.Provider value={value}>{children}</DemoContext.Provider>;

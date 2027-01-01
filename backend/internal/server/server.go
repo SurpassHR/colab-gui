@@ -312,23 +312,29 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	var wg sync.WaitGroup
 	for i := range sessions {
 		if sessions[i].DriveMounted || sessions[i].RemoteOnly || sessions[i].Status != "running" {
 			continue
 		}
-		mountPath := sessions[i].MountPath
-		if mountPath == "" {
-			mountPath = "/content/drive"
-		}
-		probeCtx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
-		_, probeErr := s.files.ListDir(probeCtx, id, sessions[i].Name, mountPath)
-		cancel()
-		if probeErr == nil {
-			sessions[i].DriveMounted = true
-			sessions[i].MountPath = mountPath
-			s.runner.MarkDriveMounted(id, sessions[i].Name, mountPath)
-		}
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			mountPath := sessions[idx].MountPath
+			if mountPath == "" {
+				mountPath = "/content/drive"
+			}
+			probeCtx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+			_, probeErr := s.files.ListDir(probeCtx, id, sessions[idx].Name, mountPath)
+			cancel()
+			if probeErr == nil {
+				sessions[idx].DriveMounted = true
+				sessions[idx].MountPath = mountPath
+				s.runner.MarkDriveMounted(id, sessions[idx].Name, mountPath)
+			}
+		}(i)
 	}
+	wg.Wait()
 	writeJSON(w, http.StatusOK, sessions)
 }
 
