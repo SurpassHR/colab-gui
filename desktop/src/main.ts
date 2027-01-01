@@ -1,5 +1,6 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeImage, session, shell } from 'electron';
 import {
   type CookieInput,
   isAllowedAuthUrl,
@@ -27,6 +28,17 @@ function requestQuitPrompt() {
   mainWindow.webContents.send('colab:quit-requested');
 }
 
+function getAppIconPath(): string | undefined {
+  const candidates =
+    process.platform === 'darwin'
+      ? [path.resolve(__dirname, '../assets/icon.png')]
+      : [
+          path.resolve(__dirname, '../assets/icon-512.png'),
+          path.resolve(__dirname, '../assets/icon.png'),
+        ];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
 function partitionForAccount(accountId: string): string {
   const safe = accountId.replace(/[^a-zA-Z0-9_-]/g, '');
   return `persist:account-${safe || 'default'}`;
@@ -42,11 +54,13 @@ async function openAccountBrowserWindow(
   sess.setUserAgent(cleanUA);
 
   return new Promise((resolve) => {
+    const appIconPath = getAppIconPath();
     const win = new BrowserWindow({
       width: 560,
       height: 740,
       title: 'Google 账号隔离授权窗口',
       backgroundColor: '#13161b',
+      ...(appIconPath ? { icon: appIconPath } : {}),
       webPreferences: {
         session: sess,
         contextIsolation: true,
@@ -234,6 +248,7 @@ function registerIPC() {
 }
 
 async function createMainWindow() {
+  const appIconPath = getAppIconPath();
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 960,
@@ -244,6 +259,7 @@ async function createMainWindow() {
       : { frame: false }),
     backgroundColor: '#13161b',
     title: 'Colab GUI',
+    ...(appIconPath ? { icon: appIconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -282,6 +298,12 @@ async function createMainWindow() {
 
 app.whenReady().then(async () => {
   await session.defaultSession.setProxy({ mode: 'direct' });
+  if (process.platform === 'darwin' && app.dock) {
+    const appIconPath = getAppIconPath();
+    if (appIconPath) {
+      app.dock.setIcon(nativeImage.createFromPath(appIconPath));
+    }
+  }
   backend = await startLocalBackend();
   registerIPC();
   await createMainWindow();

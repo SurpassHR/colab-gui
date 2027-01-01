@@ -13,9 +13,9 @@ import {
   PanelTop,
   Settings,
   Square,
-  Terminal,
   X,
 } from 'lucide-react';
+import { BrandIcon } from './components/BrandIcon';
 import type { FileEntry, PanelKind } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
 import { getPlatformBridge } from './platform/bridge';
@@ -431,9 +431,7 @@ function Workbench() {
       >
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-accent text-[#111419]">
-              <Terminal className="h-3.5 w-3.5 stroke-[2.5]" />
-            </span>
+            <BrandIcon className="h-6 w-6 shrink-0" />
             <span className="text-[13px] font-semibold tracking-tight text-text-primary">
               Colab GUI
             </span>
