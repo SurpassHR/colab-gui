@@ -19,6 +19,7 @@ if (process.platform === 'linux') {
 let backend: BackendHandle | null = null;
 let backendPromise: Promise<BackendHandle> | null = null;
 let mainWindow: BrowserWindow | null = null;
+let settingsWindow: BrowserWindow | null = null;
 let allowQuit = false;
 let quitPromptOpen = false;
 const recentAuthLaunches = new Map<string, number>();
@@ -303,6 +304,65 @@ function registerIPC() {
     quitPromptOpen = false;
     return false;
   });
+
+  ipcMain.handle('colab:open-settings-window', async () => {
+    await openSettingsWindow();
+    return true;
+  });
+
+  ipcMain.handle('colab:settings-updated', (_evt, nextSettings: unknown) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('colab:settings-updated', nextSettings);
+    }
+    return true;
+  });
+}
+
+async function openSettingsWindow(): Promise<void> {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (settingsWindow.isMinimized()) settingsWindow.restore();
+    settingsWindow.focus();
+    return;
+  }
+
+  const appIconPath = getAppIconPath();
+  settingsWindow = new BrowserWindow({
+    width: 800,
+    height: 580,
+    minWidth: 680,
+    minHeight: 460,
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 15 } }
+      : { frame: false }),
+    backgroundColor: '#13161b',
+    title: '设置 — Colab GUI',
+    ...(appIconPath ? { icon: appIconPath } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  settingsWindow.on('closed', () => {
+    settingsWindow = null;
+  });
+
+  const devUrl = process.env.COLAB_GUI_DEV_URL;
+  if (devUrl) {
+    const parsed = new URL(devUrl);
+    parsed.searchParams.set('window', 'settings');
+    await settingsWindow.loadURL(parsed.toString());
+  } else if (app.isPackaged) {
+    await settingsWindow.loadFile(path.join(process.resourcesPath, 'frontend', 'index.html'), {
+      query: { window: 'settings' },
+    });
+  } else {
+    const distHtml = path.resolve(__dirname, '../../frontend/dist/index.html');
+    await settingsWindow.loadFile(distHtml, {
+      query: { window: 'settings' },
+    });
+  }
 }
 
 async function createMainWindow() {
@@ -330,6 +390,14 @@ async function createMainWindow() {
       event.preventDefault();
       requestQuitPrompt();
     }
+  });
+
+  mainWindow.on('closed', () => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.destroy();
+      settingsWindow = null;
+    }
+    mainWindow = null;
   });
 
   mainWindow.webContents.on('before-input-event', (event, input) => {

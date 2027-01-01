@@ -1,6 +1,6 @@
 import { Component, type ReactNode, useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import type { DeploymentInfo, FileEntry, UpdateStatus } from './api/types';
+import type { AppSettings, DeploymentInfo, FileEntry, UpdateStatus } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
 import { getPlatformBridge } from './platform/bridge';
 import { DeployLogPanel } from './panels/DeployLogPanel';
@@ -66,6 +66,7 @@ function Workbench() {
     toasts,
     settings,
     selectSession,
+    updateSettings,
     dismissToast,
     flushPersistedState,
   } = useDemo();
@@ -180,6 +181,23 @@ function Workbench() {
   }, [dismissedUpdateVersion]);
 
   useEffect(() => {
+    return getPlatformBridge().onSettingsUpdated((nextSettings) => {
+      updateSettings(nextSettings as Partial<AppSettings>);
+    });
+  }, [updateSettings]);
+
+  const handleOpenSettings = useCallback(() => {
+    const bridge = getPlatformBridge();
+    if (bridge.isDesktop) {
+      void bridge.openSettingsWindow().then((opened) => {
+        if (!opened) setSettingsOpen(true);
+      });
+      return;
+    }
+    setSettingsOpen(true);
+  }, []);
+
+  useEffect(() => {
     if (!settings.showWelcomePage && openSessionTabs.length === 0 && activeAccount && activeSession) {
       openSessionTab(activeAccount.id, activeSession.name);
     }
@@ -197,7 +215,7 @@ function Workbench() {
         onCloseSessionTab={closeSessionTab}
         onCloseDeployTab={closeDeployTab}
         onOpenNewSession={() => setNewSessionAccountId(accounts[0]?.id ?? '')}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={handleOpenSettings}
         onOpenMcpWizard={() => setMcpWizardOpen(true)}
       />
 
@@ -209,7 +227,7 @@ function Workbench() {
             onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
             onOpenSession={openSessionTab}
             onOpenDeployLog={openDeployLogTab}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={handleOpenSettings}
             onOpenMcpWizard={() => setMcpWizardOpen(true)}
           />
         )}

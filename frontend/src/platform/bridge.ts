@@ -38,6 +38,9 @@ export interface PlatformBridge {
   cancelQuit: () => Promise<void>;
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
   listLocalFonts: () => Promise<string[]>;
+  openSettingsWindow: () => Promise<boolean>;
+  notifySettingsUpdated: (nextSettings: Record<string, unknown>) => Promise<void>;
+  onSettingsUpdated: (callback: (nextSettings: Record<string, unknown>) => void) => () => void;
   getAppVersion: () => Promise<string>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
   downloadUpdate: () => Promise<boolean>;
@@ -75,6 +78,9 @@ declare global {
       cancelQuit: () => Promise<boolean>;
       onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
       listLocalFonts?: () => Promise<string[]>;
+      openSettingsWindow?: () => Promise<boolean>;
+      notifySettingsUpdated?: (nextSettings: Record<string, unknown>) => Promise<boolean>;
+      onSettingsUpdated?: (callback: (nextSettings: Record<string, unknown>) => void) => () => void;
       getAppVersion: () => Promise<string>;
       checkForUpdates: () => Promise<UpdateCheckResult>;
       downloadUpdate: () => Promise<boolean>;
@@ -136,6 +142,13 @@ const browserFallbackBridge: PlatformBridge = {
       return [];
     }
   },
+  async openSettingsWindow() {
+    return false;
+  },
+  async notifySettingsUpdated() {},
+  onSettingsUpdated() {
+    return () => {};
+  },
   async getAppVersion() {
     return '';
   },
@@ -184,6 +197,15 @@ export function getPlatformBridge(): PlatformBridge {
         typeof d.onUpdateStatus === 'function' ? d.onUpdateStatus(callback) : () => {},
       listLocalFonts: async () =>
         typeof d.listLocalFonts === 'function' ? d.listLocalFonts() : [],
+      openSettingsWindow: async () =>
+        typeof d.openSettingsWindow === 'function' ? d.openSettingsWindow() : false,
+      notifySettingsUpdated: async (nextSettings) => {
+        if (typeof d.notifySettingsUpdated === 'function') {
+          await d.notifySettingsUpdated(nextSettings);
+        }
+      },
+      onSettingsUpdated: (callback) =>
+        typeof d.onSettingsUpdated === 'function' ? d.onSettingsUpdated(callback) : () => {},
       getAppVersion: async () =>
         typeof d.getAppVersion === 'function' ? d.getAppVersion() : '',
       checkForUpdates: async () =>

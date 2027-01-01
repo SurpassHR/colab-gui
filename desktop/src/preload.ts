@@ -40,6 +40,14 @@ contextBridge.exposeInMainWorld('colabDesktop', {
     return () => ipcRenderer.removeListener('colab:update-status', listener);
   },
   listLocalFonts: () => ipcRenderer.invoke('colab:list-local-fonts'),
+  openSettingsWindow: () => ipcRenderer.invoke('colab:open-settings-window'),
+  notifySettingsUpdated: (nextSettings: unknown) =>
+    ipcRenderer.invoke('colab:settings-updated', nextSettings),
+  onSettingsUpdated: (callback: (nextSettings: unknown) => void) => {
+    const listener = (_event: unknown, nextSettings: unknown) => callback(nextSettings);
+    ipcRenderer.on('colab:settings-updated', listener);
+    return () => ipcRenderer.removeListener('colab:settings-updated', listener);
+  },
   getAppVersion: () => ipcRenderer.invoke('colab:get-app-version'),
   checkForUpdates: () => ipcRenderer.invoke('colab:update-check'),
   downloadUpdate: () => ipcRenderer.invoke('colab:update-download'),
