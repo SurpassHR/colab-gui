@@ -5,11 +5,15 @@ import type {
   Accelerator,
   Account,
   AppSettings,
+  AppTemplate,
   BrowserProfile,
+  DeployTemplateReq,
+  DeploymentInfo,
   DetectedPort,
   DriveMountJob,
   FileEntry,
   ForwardRule,
+  ForwardedPortInfo,
   SessionInfo,
   TelemetrySnapshot,
   TerminalInfo,
@@ -19,6 +23,145 @@ import type {
 function sessionKey(accountId: string, sessionName: string) {
   return `${accountId}::${sessionName}`;
 }
+
+function isTerminalDeploymentStatus(status: DeploymentInfo['status']): boolean {
+  return status === 'completed' || status === 'failed' || status === 'canceled' || status === 'stopped';
+}
+
+function redactSecrets(text: string, secrets: string[]): string {
+  let out = text;
+  for (const secret of secrets) {
+    if (secret && secret.length >= 4) {
+      out = out.split(secret).join('***');
+    }
+  }
+  return out;
+}
+
+const DEFAULT_COMFYUI_TEMPLATE: AppTemplate = {
+  schemaVersion: 1,
+  id: 'comfyui',
+  name: 'ComfyUI',
+  description:
+    '默认声明式参考模板：冷热分层挂载 Google Drive 模型与输出，使用 uv 复用 Colab 预装 PyTorch 并自动保存单文件环境快照。',
+  category: 'inference',
+  builtin: true,
+  runtime: {
+    accelerator: 'L4',
+    highMem: false,
+    sessionNamePrefix: 'comfyui',
+    requireDrive: true,
+    mountPath: '/content/drive',
+  },
+  params: [
+    {
+      key: 'INSTALL_MANAGER',
+      label: '安装 ComfyUI-Manager',
+      type: 'boolean',
+      default: true,
+      required: false,
+      description: '首次安装时一并克隆 ComfyUI-Manager 插件',
+    },
+    {
+      key: 'EXTRA_ARGS',
+      label: '额外启动参数',
+      type: 'string',
+      default: '--preview-method auto',
+      required: false,
+      description: '追加传递给 main.py 的启动参数',
+    },
+    {
+      key: 'HF_TOKEN',
+      label: 'Hugging Face Token',
+      type: 'secret',
+      required: false,
+      description: '可选，下载受限模型时注入为环境变量',
+    },
+  ],
+  env: {
+    COMFYUI_DIR: '/content/ComfyUI',
+    COMFYUI_VENV: '/content/.venvs/comfyui',
+    PIP_DISABLE_PIP_VERSION_CHECK: '1',
+  },
+  drive: {
+    ensureDirs: [
+      '{{driveRoot}}/colab-apps/comfyui/snapshots',
+      '{{driveRoot}}/colab-apps/comfyui/models/checkpoints',
+      '{{driveRoot}}/colab-apps/comfyui/models/loras',
+      '{{driveRoot}}/colab-apps/comfyui/models/vae',
+      '{{driveRoot}}/colab-apps/comfyui/models/controlnet',
+      '{{driveRoot}}/colab-apps/comfyui/output',
+      '{{driveRoot}}/colab-apps/comfyui/input',
+      '{{driveRoot}}/colab-apps/comfyui/user',
+    ],
+    symlinks: [
+      { target: '{{driveRoot}}/colab-apps/comfyui/output', link: '/content/ComfyUI/output' },
+      { target: '{{driveRoot}}/colab-apps/comfyui/input', link: '/content/ComfyUI/input' },
+      { target: '{{driveRoot}}/colab-apps/comfyui/user', link: '/content/ComfyUI/user' },
+    ],
+    files: [
+      {
+        path: '/content/ComfyUI/extra_model_paths.yaml',
+        content:
+          'colab_drive:\n  base_path: {{driveRoot}}/colab-apps/comfyui/models\n  checkpoints: checkpoints\n  loras: loras\n  vae: vae\n  controlnet: controlnet\n',
+      },
+    ],
+  },
+  snapshot: {
+    enabled: true,
+    autoSaveOnFirstInstall: true,
+    archiveDir: '{{driveRoot}}/colab-apps/comfyui/snapshots',
+    archivePrefix: 'env',
+    paths: ['/content/ComfyUI', '/content/.venvs/comfyui'],
+    excludes: [
+      'content/ComfyUI/output',
+      'content/ComfyUI/input',
+      'content/ComfyUI/user',
+      'content/ComfyUI/extra_model_paths.yaml',
+      '**/__pycache__',
+    ],
+    fingerprintCmd:
+      'python3 -c "import sys; import torch; print(f\'py{sys.version_info.major}{sys.version_info.minor}-cu{(torch.version.cuda or "nocuda").replace(".","")}\')" 2>/dev/null || python3 -c "import sys; print(f\'py{sys.version_info.major}{sys.version_info.minor}-nocuda\')"',
+  },
+  lifecycle: {
+    workdir: '/content/ComfyUI',
+    runMode: 'service',
+    installScript: `set -euo pipefail
+if ! command -v uv >/dev/null 2>&1; then
+  pip install -q uv
+fi
+if [ ! -d /content/ComfyUI/.git ]; then
+  git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git /content/ComfyUI
+fi
+if [ ! -x /content/.venvs/comfyui/bin/python ]; then
+  uv venv --system-site-packages /content/.venvs/comfyui
+fi
+uv pip install --python /content/.venvs/comfyui/bin/python -r /content/ComfyUI/requirements.txt --exclude torch --exclude torchvision --exclude torchaudio 2>/dev/null || uv pip install --python /content/.venvs/comfyui/bin/python -r /content/ComfyUI/requirements.txt
+if [ "\${INSTALL_MANAGER:-true}" = "true" ] && [ ! -d /content/ComfyUI/custom_nodes/ComfyUI-Manager/.git ]; then
+  mkdir -p /content/ComfyUI/custom_nodes
+  git clone --depth 1 https://github.com/ltdrdata/ComfyUI-Manager.git /content/ComfyUI/custom_nodes/ComfyUI-Manager
+fi
+`,
+    startScript: `set -euo pipefail
+exec /content/.venvs/comfyui/bin/python /content/ComfyUI/main.py --listen 127.0.0.1 --port 8188 --extra-model-paths-config /content/ComfyUI/extra_model_paths.yaml \${EXTRA_ARGS:-}
+`,
+  },
+  ports: [
+    {
+      remotePort: 8188,
+      localPort: 0,
+      bindAddress: '127.0.0.1',
+      label: 'ComfyUI',
+      protocol: 'http',
+    },
+  ],
+  healthcheck: {
+    type: 'http',
+    url: 'http://127.0.0.1:8188/system_stats',
+    timeoutSec: 180,
+    intervalSec: 2,
+  },
+};
 
 const ACCELERATOR_BURN_RATE: Record<Accelerator, number> = {
   CPU: 0.07,
@@ -350,13 +493,29 @@ interface DemoContextValue {
   settingsLoaded: boolean;
   mountJob: DriveMountJob | null;
   toasts: ToastMessage[];
+  templates: AppTemplate[];
+  deployments: DeploymentInfo[];
   selectSession: (accountId: string, sessionName: string) => void;
   addAccount: (email: string, importedFrom?: string) => Account;
   reloadLiveState: () => Promise<void>;
+  refreshTemplates: () => Promise<void>;
   removeAccount: (accountId: string) => void;
   refreshUsage: (accountId?: string) => void;
-  createSession: (accountId: string, name: string, accelerator: Accelerator, highMem: boolean) => void;
+  createSession: (
+    accountId: string,
+    name: string,
+    accelerator: Accelerator,
+    highMem: boolean,
+  ) => Promise<SessionInfo | null>;
   stopSession: (accountId: string, sessionName: string) => void;
+  deployTemplate: (
+    accountId: string,
+    sessionName: string,
+    req: DeployTemplateReq,
+  ) => Promise<DeploymentInfo | null>;
+  cancelDeployment: (deployId: string) => Promise<void>;
+  saveDeploymentSnapshot: (deployId: string) => Promise<void>;
+  getMockDeployLogs: (deployId: string) => string[];
   adoptSession: (accountId: string, endpoint: string, name?: string) => void;
   restartKernel: (accountId: string, sessionName: string) => void;
   startDriveMount: (accountId: string, sessionName: string, mountPath?: string) => void;
@@ -418,6 +577,22 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const [uploads, setUploads] = useState<UploadProgress[]>([]);
   const [mountJob, setMountJob] = useState<DriveMountJob | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [templates, setTemplates] = useState<AppTemplate[]>(
+    isDesktopInitial ? [] : [DEFAULT_COMFYUI_TEMPLATE],
+  );
+  const [deployments, setDeployments] = useState<DeploymentInfo[]>([]);
+  const templatesRef = useRef<AppTemplate[]>(templates);
+  templatesRef.current = templates;
+  const deploymentsRef = useRef<DeploymentInfo[]>(deployments);
+  deploymentsRef.current = deployments;
+  const accountsRef = useRef<Account[]>(accounts);
+  accountsRef.current = accounts;
+  const forwardsRef = useRef<ForwardRule[]>(forwards);
+  forwardsRef.current = forwards;
+  const mockDeployLogsRef = useRef<Map<string, string[]>>(new Map());
+  const mockDeployTimersRef = useRef<Map<string, number[]>>(new Map());
+  const mockDeployOwnedForwardsRef = useRef<Map<string, string[]>>(new Map());
+  const mockDeploySecretsRef = useRef<Map<string, string[]>>(new Map());
   const [settings, setSettings] = useState<AppSettings>({
     proxyUrl: '',
     colabBinaryPath: '',
@@ -503,6 +678,50 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const nextId = (prefix: string) => `${prefix}-${idCounter.current++}`;
   const openedAuthJobsRef = useRef<Set<string>>(new Set());
 
+  const clearMockDeployTimers = useCallback((deployId: string) => {
+    const timers = mockDeployTimersRef.current.get(deployId);
+    if (timers) {
+      for (const timer of timers) {
+        window.clearTimeout(timer);
+      }
+      mockDeployTimersRef.current.delete(deployId);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const timers of mockDeployTimersRef.current.values()) {
+        for (const timer of timers) {
+          window.clearTimeout(timer);
+        }
+      }
+      mockDeployTimersRef.current.clear();
+    };
+  }, []);
+
+  const upsertDeployment = useCallback((dep: DeploymentInfo) => {
+    setDeployments((prev) => {
+      const idx = prev.findIndex((item) => item.deployId === dep.deployId);
+      if (idx === -1) return [dep, ...prev];
+      const next = [...prev];
+      next[idx] = dep;
+      return next;
+    });
+  }, []);
+
+  const appendMockDeployLog = useCallback((deployId: string, line: string) => {
+    const secrets = mockDeploySecretsRef.current.get(deployId) ?? [];
+    const safeLine = redactSecrets(line, secrets);
+    const existing = mockDeployLogsRef.current.get(deployId) ?? [];
+    existing.push(safeLine);
+    mockDeployLogsRef.current.set(deployId, existing);
+  }, []);
+
+  const getMockDeployLogs = useCallback((deployId: string): string[] => {
+    const existing = mockDeployLogsRef.current.get(deployId);
+    return existing ? [...existing] : [];
+  }, []);
+
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
@@ -530,11 +749,13 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const isLiveMode = apiClient !== null;
 
   const reloadLiveStateWith = useCallback(async (client: ApiClient) => {
-    const [rawAccts, cfg, profiles, liveTerms] = await Promise.all([
+    const [rawAccts, cfg, profiles, liveTerms, liveTemplates, liveDeployments] = await Promise.all([
       client.listAccounts(),
       client.getSettings().catch(() => null),
       client.listBrowserProfiles().catch(() => [] as BrowserProfile[]),
       client.listTerminals().catch(() => [] as TerminalInfo[]),
+      client.listTemplates().catch(() => [] as AppTemplate[]),
+      client.listDeployments().catch(() => [] as DeploymentInfo[]),
     ]);
     const palette = ['#f59e0b', '#2dd4bf', '#38bdf8', '#a78bfa', '#fb7185'];
     const hydrated: Account[] = await Promise.all(
@@ -568,6 +789,8 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     if (cfg) setSettings(cfg);
     setSettingsLoaded(true);
     setBrowserProfiles(profiles);
+    setTemplates(liveTemplates);
+    setDeployments(liveDeployments);
     setTerminals((prev) => {
       const seqById = new Map(prev.map((t) => [t.id, t.reconnectSeq]));
       return liveTerms.map((t) => {
@@ -594,6 +817,17 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     if (!apiClient) return;
     await reloadLiveStateWith(apiClient);
   }, [apiClient, reloadLiveStateWith]);
+
+  const refreshTemplates = useCallback(async () => {
+    const client = apiClientRef.current;
+    if (!client) return;
+    try {
+      const next = await client.listTemplates();
+      setTemplates(next);
+    } catch (err) {
+      pushToast({ title: '刷新应用模板失败', detail: String(err), tone: 'error' });
+    }
+  }, [pushToast]);
 
   // Attach to live Go backend automatically when running inside Electron (or with ?api=...)
   useEffect(() => {
@@ -701,9 +935,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           [key]: (data as { detected: DetectedPort[] }).detected,
         }));
+      } else if (type === 'deployment_updated' && (data as DeploymentInfo | null)?.deployId) {
+        upsertDeployment(data as DeploymentInfo);
       }
     });
-  }, [apiClient, pushToast, reloadLiveStateWith, settings.authBrowserMode]);
+  }, [apiClient, pushToast, reloadLiveStateWith, settings.authBrowserMode, upsertDeployment]);
 
   // Live WebSocket telemetry + 60s usage poll (Mock ticker only in standalone Demo mode)
   useEffect(() => {
@@ -889,20 +1125,35 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   );
 
   const createSession = useCallback(
-    (accountId: string, name: string, accelerator: Accelerator, highMem: boolean) => {
+    async (
+      accountId: string,
+      name: string,
+      accelerator: Accelerator,
+      highMem: boolean,
+    ): Promise<SessionInfo | null> => {
       const cleanName = name.trim() || `${accelerator.toLowerCase()}-${Math.floor(Math.random() * 90 + 10)}`;
-      if (apiClient) {
+      const client = apiClientRef.current;
+      if (client) {
         pushToast({ title: `正在申请会话 ${cleanName}…`, detail: `${accelerator}${highMem ? ' · High-RAM' : ''}`, tone: 'info' });
-        void apiClient
-          .createSession(accountId, cleanName, accelerator, highMem)
-          .then(async (s) => {
-            await reloadLiveStateWith(apiClient);
-            setActiveAccountId(accountId);
-            setActiveSessionName(s.name);
-            pushToast({ title: `会话 ${s.name} 已就绪`, tone: 'success' });
-          })
-          .catch((err) => pushToast({ title: `申请会话失败：${cleanName}`, detail: String(err), tone: 'error' }));
-        return;
+        try {
+          const s = await client.createSession(accountId, cleanName, accelerator, highMem);
+          await reloadLiveStateWith(client);
+          setActiveAccountId(accountId);
+          setActiveSessionName(s.name);
+          pushToast({ title: `会话 ${s.name} 已就绪`, tone: 'success' });
+          return s;
+        } catch (err) {
+          pushToast({ title: `申请会话失败：${cleanName}`, detail: String(err), tone: 'error' });
+          return null;
+        }
+      }
+      if (isDesktopInitial) {
+        pushToast({
+          title: '本地 Go 后端尚未就绪',
+          detail: '请稍候 1 秒后重试申请会话',
+          tone: 'warning',
+        });
+        return null;
       }
       const newSession: SessionInfo = {
         name: cleanName,
@@ -942,8 +1193,410 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         detail: `${accelerator}${highMem ? ' · High-RAM' : ''} · Compute Units 消耗速率已更新`,
         tone: 'success',
       });
+      return newSession;
     },
-    [apiClient, pushToast, reloadLiveStateWith, settings.defaultMountPath],
+    [isDesktopInitial, pushToast, reloadLiveStateWith, settings.defaultMountPath],
+  );
+
+  const cancelMockDeployment = useCallback(
+    (deployId: string) => {
+      clearMockDeployTimers(deployId);
+      const current = deploymentsRef.current.find((d) => d.deployId === deployId);
+      if (!current || isTerminalDeploymentStatus(current.status)) return;
+      const nextStatus: DeploymentInfo['status'] =
+        current.status === 'running' ? 'stopped' : 'canceled';
+      const ownedIds = mockDeployOwnedForwardsRef.current.get(deployId) ?? [];
+      if (ownedIds.length > 0) {
+        const ownedSet = new Set(ownedIds);
+        setForwards((prev) => prev.filter((f) => !ownedSet.has(f.id)));
+        mockDeployOwnedForwardsRef.current.delete(deployId);
+      }
+      appendMockDeployLog(
+        deployId,
+        nextStatus === 'stopped'
+          ? '\x1b[33m[stop]\x1b[0m 服务已停止，已清理本部署新建的端口转发'
+          : '\x1b[33m[cancel]\x1b[0m 部署已取消',
+      );
+      mockDeploySecretsRef.current.delete(deployId);
+      setDeployments((prev) =>
+        prev.map((d) =>
+          d.deployId === deployId
+            ? {
+                ...d,
+                phase: nextStatus,
+                status: nextStatus,
+                forwardedPorts: ownedIds.length > 0 ? d.forwardedPorts.filter((p) => !p.owned) : d.forwardedPorts,
+                updatedAt: new Date().toISOString(),
+              }
+            : d,
+        ),
+      );
+    },
+    [appendMockDeployLog, clearMockDeployTimers],
+  );
+
+  const deployTemplate = useCallback(
+    async (
+      accountId: string,
+      sessionName: string,
+      req: DeployTemplateReq,
+    ): Promise<DeploymentInfo | null> => {
+      const client = apiClientRef.current;
+      if (client) {
+        try {
+          const dep = await client.deployTemplate(accountId, sessionName, req);
+          upsertDeployment(dep);
+          pushToast({
+            title: `已启动模板部署：${dep.templateName}`,
+            detail: `${sessionName} · ${dep.deployId}`,
+            tone: 'info',
+          });
+          return dep;
+        } catch (err) {
+          pushToast({ title: `启动模板部署失败`, detail: String(err), tone: 'error' });
+          return null;
+        }
+      }
+      if (isDesktopInitial) return null;
+
+      const tpl = templatesRef.current.find((t) => t.id === req.templateId);
+      if (!tpl) {
+        pushToast({ title: `未找到模板：${req.templateId}`, tone: 'error' });
+        return null;
+      }
+
+      const existingActive = deploymentsRef.current.find(
+        (d) =>
+          d.accountId === accountId &&
+          d.sessionName === sessionName &&
+          !isTerminalDeploymentStatus(d.status),
+      );
+      if (existingActive) {
+        if (req.replaceExisting) {
+          cancelMockDeployment(existingActive.deployId);
+        } else {
+          pushToast({
+            title: `会话 ${sessionName} 已有活跃部署`,
+            detail: '请先停止当前部署或使用重新部署（replaceExisting）',
+            tone: 'warning',
+          });
+          return null;
+        }
+      }
+
+      const secretKeys = new Set(
+        (tpl.params ?? []).filter((p) => p.type === 'secret').map((p) => p.key),
+      );
+      const secretValues: string[] = [];
+      let publicParams: Record<string, unknown> | undefined;
+      if (req.params) {
+        const pub: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(req.params)) {
+          if (secretKeys.has(k)) {
+            if (typeof v === 'string' && v.length >= 4) {
+              secretValues.push(v);
+            }
+          } else {
+            pub[k] = v;
+          }
+        }
+        if (Object.keys(pub).length > 0) publicParams = pub;
+      }
+
+      const acct = accountsRef.current.find((a) => a.id === accountId);
+      const sess = acct?.sessions.find((s) => s.name === sessionName);
+      const deployId = nextId('deploy');
+      const runMode = tpl.lifecycle.runMode ?? 'service';
+      const now = new Date().toISOString();
+
+      mockDeploySecretsRef.current.set(deployId, secretValues);
+      mockDeployLogsRef.current.set(deployId, []);
+      appendMockDeployLog(
+        deployId,
+        `\x1b[36m[deploy]\x1b[0m 开始部署模板 \x1b[1m${tpl.name}\x1b[0m (${tpl.id}) 到 ${sessionName}`,
+      );
+
+      const initialDep: DeploymentInfo = {
+        deployId,
+        accountId,
+        sessionName,
+        templateId: tpl.id,
+        templateName: tpl.name,
+        runMode,
+        phase: 'pending',
+        status: 'pending',
+        snapshotEnabled: Boolean(tpl.snapshot?.enabled),
+        forwardedPorts: [],
+        params: publicParams,
+        updatedAt: now,
+      };
+      upsertDeployment(initialDep);
+
+      const mountPath = tpl.runtime?.mountPath || settings.defaultMountPath || '/content/drive';
+      const driveRoot = `${mountPath.replace(/\/+$/, '')}/MyDrive`;
+      const archiveDir = (tpl.snapshot?.archiveDir || `${driveRoot}/colab-apps/${tpl.id}/snapshots`)
+        .replace(/\{\{driveRoot\}\}/g, driveRoot)
+        .replace(/\{\{mountPath\}\}/g, mountPath);
+      const archivePrefix = tpl.snapshot?.archivePrefix || 'env';
+      const fingerprint = 'py311-cu124';
+      const snapshotPath = `${archiveDir}/${archivePrefix}-${fingerprint}.tar.zst`;
+
+      type Stage = {
+        phase: string;
+        status: DeploymentInfo['status'];
+        log: string;
+        snapshotUsed?: boolean;
+        snapshotFingerprint?: string;
+        snapshotPath?: string;
+        forwardPorts?: boolean;
+      };
+
+      const stages: Stage[] = [];
+      if (tpl.runtime?.requireDrive && !sess?.driveMounted) {
+        stages.push({
+          phase: 'awaiting_drive',
+          status: 'awaiting_drive',
+          log: `\x1b[33m[drive]\x1b[0m 等待 Google Drive 挂载至 ${mountPath}（Demo 模式自动通过）…`,
+        });
+      }
+      if (tpl.snapshot?.enabled && !req.skipSnapshot) {
+        stages.push({
+          phase: 'restoring_snapshot',
+          status: 'restoring_snapshot',
+          snapshotUsed: true,
+          snapshotFingerprint: fingerprint,
+          snapshotPath,
+          log: `\x1b[36m[snapshot]\x1b[0m 命中快照 ${snapshotPath}，正在流式解压恢复…`,
+        });
+      } else {
+        stages.push({
+          phase: 'installing',
+          status: 'installing',
+          log: '\x1b[36m[install]\x1b[0m 未命中快照或已跳过快照，正在执行安装脚本…',
+        });
+      }
+      stages.push({
+        phase: 'linking',
+        status: 'linking',
+        log: '\x1b[36m[drive]\x1b[0m 创建 Drive 软链接与渲染配置文件…',
+      });
+      stages.push({
+        phase: 'starting',
+        status: 'starting',
+        log: `\x1b[34m[start]\x1b[0m 正在启动 ${tpl.name} (${runMode})…`,
+      });
+      if (runMode === 'service') {
+        if (tpl.healthcheck?.type && tpl.healthcheck.type !== 'none') {
+          stages.push({
+            phase: 'waiting_ready',
+            status: 'waiting_ready',
+            log: `\x1b[36m[health]\x1b[0m 正在等待健康检查就绪…`,
+          });
+        }
+        if (tpl.ports && tpl.ports.length > 0) {
+          stages.push({
+            phase: 'forwarding_ports',
+            status: 'forwarding_ports',
+            forwardPorts: true,
+            log: '\x1b[36m[ports]\x1b[0m 正在建立本地端口转发…',
+          });
+        }
+        stages.push({
+          phase: 'running',
+          status: 'running',
+          log: `\x1b[32m[ready]\x1b[0m ${tpl.name} 已就绪并运行中`,
+        });
+      } else {
+        stages.push({
+          phase: 'completed',
+          status: 'completed',
+          log: '\x1b[32m[done]\x1b[0m 任务执行完成 (exit code 0)',
+        });
+      }
+
+      const timerIds: number[] = [];
+      stages.forEach((stage, idx) => {
+        const timerId = window.setTimeout(() => {
+          const current = deploymentsRef.current.find((d) => d.deployId === deployId);
+          if (!current || isTerminalDeploymentStatus(current.status)) return;
+
+          let nextForwarded: ForwardedPortInfo[] = current.forwardedPorts;
+          if (stage.forwardPorts && tpl.ports && tpl.ports.length > 0) {
+            const existingRules = forwardsRef.current;
+            const usedPorts = new Set(existingRules.map((r) => r.localPort));
+            const newRules: ForwardRule[] = [];
+            const ownedIds: string[] = [];
+            const forwardedList: ForwardedPortInfo[] = [];
+
+            for (const spec of tpl.ports) {
+              const reuse = existingRules.find(
+                (r) =>
+                  r.accountId === accountId &&
+                  r.sessionName === sessionName &&
+                  r.remotePort === spec.remotePort,
+              );
+              const protocol = spec.protocol ?? 'http';
+              if (reuse) {
+                forwardedList.push({
+                  id: reuse.id,
+                  remotePort: reuse.remotePort,
+                  localPort: reuse.localPort,
+                  bindAddress: reuse.bindAddress,
+                  label: spec.label || reuse.label,
+                  protocol,
+                  localUrl: `${protocol === 'http' ? 'http' : 'tcp'}://${reuse.bindAddress}:${reuse.localPort}`,
+                  owned: false,
+                });
+              } else {
+                const desired = spec.localPort > 0 ? spec.localPort : spec.remotePort;
+                let chosen = desired;
+                while (usedPorts.has(chosen)) chosen += 1;
+                usedPorts.add(chosen);
+                const bindAddress = spec.bindAddress ?? '127.0.0.1';
+                const ruleId = nextId('fwd');
+                const label = spec.label || `port-${spec.remotePort}`;
+                newRules.push({
+                  id: ruleId,
+                  accountId,
+                  sessionName,
+                  remotePort: spec.remotePort,
+                  localPort: chosen,
+                  bindAddress,
+                  label,
+                  status: 'active',
+                });
+                ownedIds.push(ruleId);
+                forwardedList.push({
+                  id: ruleId,
+                  remotePort: spec.remotePort,
+                  localPort: chosen,
+                  bindAddress,
+                  label,
+                  protocol,
+                  localUrl: `${protocol === 'http' ? 'http' : 'tcp'}://${bindAddress}:${chosen}`,
+                  owned: true,
+                });
+              }
+            }
+            if (newRules.length > 0) {
+              setForwards((prev) => [...newRules, ...prev]);
+              mockDeployOwnedForwardsRef.current.set(deployId, [
+                ...(mockDeployOwnedForwardsRef.current.get(deployId) ?? []),
+                ...ownedIds,
+              ]);
+            }
+            nextForwarded = forwardedList;
+            appendMockDeployLog(
+              deployId,
+              `${stage.log} ${forwardedList.map((p) => `${p.label}: ${p.localUrl}`).join(', ')}`,
+            );
+          } else {
+            appendMockDeployLog(deployId, stage.log);
+          }
+
+          if (isTerminalDeploymentStatus(stage.status)) {
+            mockDeploySecretsRef.current.delete(deployId);
+          }
+
+          setDeployments((prev) =>
+            prev.map((d) => {
+              if (d.deployId !== deployId || isTerminalDeploymentStatus(d.status)) return d;
+              return {
+                ...d,
+                phase: stage.phase,
+                status: stage.status,
+                snapshotUsed: stage.snapshotUsed ?? d.snapshotUsed,
+                snapshotFingerprint: stage.snapshotFingerprint ?? d.snapshotFingerprint,
+                snapshotPath: stage.snapshotPath ?? d.snapshotPath,
+                forwardedPorts: stage.forwardPorts ? nextForwarded : d.forwardedPorts,
+                updatedAt: new Date().toISOString(),
+              };
+            }),
+          );
+        }, 450 * (idx + 1));
+        timerIds.push(timerId);
+      });
+      mockDeployTimersRef.current.set(deployId, timerIds);
+
+      return initialDep;
+    },
+    [
+      appendMockDeployLog,
+      cancelMockDeployment,
+      isDesktopInitial,
+      pushToast,
+      settings.defaultMountPath,
+      upsertDeployment,
+    ],
+  );
+
+  const cancelDeployment = useCallback(
+    async (deployId: string): Promise<void> => {
+      const client = apiClientRef.current;
+      if (client) {
+        try {
+          await client.cancelDeployment(deployId);
+        } catch (err) {
+          pushToast({ title: '停止/取消部署失败', detail: String(err), tone: 'error' });
+        }
+        return;
+      }
+      if (isDesktopInitial) return;
+      cancelMockDeployment(deployId);
+    },
+    [cancelMockDeployment, isDesktopInitial, pushToast],
+  );
+
+  const saveDeploymentSnapshot = useCallback(
+    async (deployId: string): Promise<void> => {
+      const client = apiClientRef.current;
+      if (client) {
+        try {
+          const updated = await client.saveDeploymentSnapshot(deployId);
+          upsertDeployment(updated);
+          pushToast({ title: '环境快照已更新保存至 Drive', tone: 'success' });
+        } catch (err) {
+          pushToast({ title: '保存快照失败', detail: String(err), tone: 'error' });
+        }
+        return;
+      }
+      if (isDesktopInitial) return;
+      const current = deploymentsRef.current.find((d) => d.deployId === deployId);
+      if (!current) return;
+      if (
+        current.status === 'installing' ||
+        current.status === 'restoring_snapshot' ||
+        current.status === 'saving_snapshot'
+      ) {
+        pushToast({ title: '快照操作正在进行中，请稍候', tone: 'warning' });
+        return;
+      }
+      const fingerprint = current.snapshotFingerprint || 'py311-cu124';
+      const snapshotPath =
+        current.snapshotPath || `/content/drive/MyDrive/colab-apps/${current.templateId}/snapshots/env-${fingerprint}.tar.zst`;
+      appendMockDeployLog(
+        deployId,
+        `\x1b[36m[snapshot]\x1b[0m Saving snapshot to ${snapshotPath}…`,
+      );
+      appendMockDeployLog(
+        deployId,
+        `\x1b[32m[snapshot]\x1b[0m Snapshot saved successfully (${fingerprint}).`,
+      );
+      setDeployments((prev) =>
+        prev.map((d) =>
+          d.deployId === deployId
+            ? {
+                ...d,
+                snapshotFingerprint: fingerprint,
+                snapshotPath,
+                updatedAt: new Date().toISOString(),
+              }
+            : d,
+        ),
+      );
+      pushToast({ title: '环境快照已更新保存至 Drive', tone: 'success' });
+    },
+    [appendMockDeployLog, isDesktopInitial, pushToast, upsertDeployment],
   );
 
   const stopSession = useCallback(
@@ -972,9 +1625,14 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       );
       setTerminals((prev) => prev.filter((t) => !(t.accountId === accountId && t.sessionName === sessionName)));
       setForwards((prev) => prev.filter((f) => !(f.accountId === accountId && f.sessionName === sessionName)));
+      for (const d of deploymentsRef.current) {
+        if (d.accountId === accountId && d.sessionName === sessionName && !isTerminalDeploymentStatus(d.status)) {
+          cancelMockDeployment(d.deployId);
+        }
+      }
       pushToast({ title: `已停止会话 ${sessionName}`, detail: 'SSH 复用通道与本地端口转发已释放', tone: 'info' });
     },
-    [apiClient, pushToast, reloadLiveStateWith],
+    [apiClient, cancelMockDeployment, pushToast, reloadLiveStateWith],
   );
 
   const adoptSession = useCallback(
@@ -1532,13 +2190,20 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     settingsLoaded,
     mountJob,
     toasts,
+    templates,
+    deployments,
     selectSession,
     addAccount,
     reloadLiveState,
+    refreshTemplates,
     removeAccount,
     refreshUsage,
     createSession,
     stopSession,
+    deployTemplate,
+    cancelDeployment,
+    saveDeploymentSnapshot,
+    getMockDeployLogs,
     adoptSession,
     restartKernel,
     startDriveMount,

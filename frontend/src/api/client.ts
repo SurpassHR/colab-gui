@@ -2,7 +2,10 @@ import type {
   Accelerator,
   Account,
   AppSettings,
+  AppTemplate,
   BrowserProfile,
+  DeployTemplateReq,
+  DeploymentInfo,
   DetectedPort,
   FileEntry,
   ForwardRule,
@@ -300,6 +303,71 @@ export class ApiClient {
     );
   }
 
+  getTemplateSchema() {
+    return this.request<Record<string, unknown>>('/api/templates/schema');
+  }
+
+  listTemplates() {
+    return this.request<AppTemplate[]>('/api/templates');
+  }
+
+  getTemplate(id: string) {
+    return this.request<AppTemplate>(`/api/templates/${encodeURIComponent(id)}`);
+  }
+
+  upsertTemplate(t: AppTemplate) {
+    return this.request<AppTemplate>(`/api/templates/${encodeURIComponent(t.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(t),
+    });
+  }
+
+  deleteTemplate(id: string) {
+    return this.request<{ ok: boolean }>(`/api/templates/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  listDeployments(accountId?: string, sessionName?: string) {
+    const q = new URLSearchParams();
+    if (accountId) q.set('accountId', accountId);
+    if (sessionName) q.set('sessionName', sessionName);
+    const qs = q.toString();
+    return this.request<DeploymentInfo[]>(`/api/deployments${qs ? `?${qs}` : ''}`);
+  }
+
+  deployTemplate(accountId: string, sessionName: string, req: DeployTemplateReq) {
+    return this.request<DeploymentInfo>(
+      `/api/accounts/${encodeURIComponent(accountId)}/sessions/${encodeURIComponent(sessionName)}/deploy`,
+      {
+        method: 'POST',
+        body: JSON.stringify(req),
+      },
+    );
+  }
+
+  getDeployment(deployId: string, logOffset?: number, maxLogBytes?: number) {
+    const q = new URLSearchParams();
+    if (logOffset !== undefined) q.set('logOffset', String(logOffset));
+    if (maxLogBytes !== undefined) q.set('maxLogBytes', String(maxLogBytes));
+    const qs = q.toString();
+    return this.request<
+      DeploymentInfo & { logs?: string; nextLogOffset?: number; logTruncated?: boolean }
+    >(`/api/deployments/${encodeURIComponent(deployId)}${qs ? `?${qs}` : ''}`);
+  }
+
+  cancelDeployment(deployId: string) {
+    return this.request<{ ok: boolean }>(`/api/deployments/${encodeURIComponent(deployId)}/cancel`, {
+      method: 'POST',
+    });
+  }
+
+  saveDeploymentSnapshot(deployId: string) {
+    return this.request<DeploymentInfo>(`/api/deployments/${encodeURIComponent(deployId)}/snapshot`, {
+      method: 'POST',
+    });
+  }
+
   subscribeEvents(onEvent: (type: string, data: unknown) => void): () => void {
     const q = new URLSearchParams();
     if (this.token) q.set('token', this.token);
@@ -311,6 +379,7 @@ export class ApiClient {
       'drive_mount_failed',
       'ports_updated',
       'ssh_disconnected',
+      'deployment_updated',
     ];
     for (const name of eventNames) {
       es.addEventListener(name, (evt) => {

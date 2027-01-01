@@ -194,3 +194,129 @@ export type UpdateStatus =
   | { state: 'downloaded'; version: string }
   | { state: 'not-available'; version?: string }
   | { state: 'error'; message: string };
+
+export interface TemplateParam {
+  key: string;
+  label: string;
+  type: 'string' | 'number' | 'boolean' | 'secret';
+  default?: string | number | boolean;
+  required?: boolean;
+  description?: string;
+}
+
+export interface TemplatePortSpec {
+  remotePort: number;
+  localPort: number;
+  bindAddress?: '127.0.0.1' | '0.0.0.0';
+  label?: string;
+  protocol?: 'http' | 'tcp';
+}
+
+export interface AppTemplate {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  description?: string;
+  category?: 'inference' | 'training' | 'dev' | 'other';
+  builtin?: boolean;
+  runtime?: {
+    accelerator?: Accelerator;
+    highMem?: boolean;
+    sessionNamePrefix?: string;
+    requireDrive?: boolean;
+    mountPath?: string;
+  };
+  params?: TemplateParam[];
+  env?: Record<string, string>;
+  drive?: {
+    ensureDirs?: string[];
+    symlinks?: Array<{ target: string; link: string }>;
+    files?: Array<{ path: string; content: string }>;
+  };
+  snapshot?: {
+    enabled: boolean;
+    autoSaveOnFirstInstall?: boolean;
+    archiveDir?: string;
+    archivePrefix?: string;
+    paths?: string[];
+    excludes?: string[];
+    fingerprintCmd?: string;
+  };
+  lifecycle: {
+    workdir?: string;
+    runMode?: 'service' | 'task';
+    installScript?: string;
+    startScript: string;
+    stopScript?: string;
+  };
+  ports?: TemplatePortSpec[];
+  healthcheck?: {
+    type?: 'http' | 'tcp' | 'none';
+    url?: string;
+    port?: number;
+    timeoutSec?: number;
+    intervalSec?: number;
+  };
+}
+
+export interface ForwardedPortInfo {
+  id: string;
+  remotePort: number;
+  localPort: number;
+  bindAddress: '127.0.0.1' | '0.0.0.0';
+  label: string;
+  protocol: 'http' | 'tcp';
+  localUrl: string;
+  owned: boolean;
+}
+
+export interface DeploymentPortError {
+  remotePort: number;
+  label?: string;
+  error: string;
+}
+
+export type DeploymentStatus =
+  | 'pending'
+  | 'awaiting_drive'
+  | 'restoring_snapshot'
+  | 'installing'
+  | 'saving_snapshot'
+  | 'linking'
+  | 'starting'
+  | 'waiting_ready'
+  | 'forwarding_ports'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'canceled'
+  | 'stopped';
+
+export interface DeploymentInfo {
+  deployId: string;
+  accountId: string;
+  sessionName: string;
+  templateId: string;
+  templateName: string;
+  runMode: 'service' | 'task';
+  phase: string;
+  status: DeploymentStatus;
+  error?: string;
+  warnings?: string[];
+  portErrors?: DeploymentPortError[];
+  snapshotEnabled: boolean;
+  snapshotUsed?: boolean;
+  snapshotFingerprint?: string;
+  snapshotPath?: string;
+  mountJobId?: string;
+  forwardedPorts: ForwardedPortInfo[];
+  params?: Record<string, unknown>;
+  updatedAt: string;
+}
+
+export interface DeployTemplateReq {
+  templateId: string;
+  params?: Record<string, unknown>;
+  skipSnapshot?: boolean;
+  replaceExisting?: boolean;
+}
