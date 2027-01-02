@@ -2524,35 +2524,51 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const moveFiles = useCallback(
     async (paths: string[], targetDir: string) => {
       if (!currentKey) return;
-      const uniquePaths = Array.from(new Set(paths.filter(Boolean))).filter(
-        (p) => p !== '/content' && p !== '/content/drive' && p !== targetDir,
-      );
+      const uniquePaths = Array.from(new Set(paths.filter(Boolean))).filter((p) => {
+        if (p === '/content' || p === '/content/drive' || p === targetDir) return false;
+        const parent = p.slice(0, p.lastIndexOf('/')) || '/content';
+        if (parent === targetDir) return false;
+        if (targetDir.startsWith(`${p}/`)) return false;
+        return true;
+      });
       if (uniquePaths.length === 0) return;
       const client = apiClientRef.current;
       if (client && activeAccount && activeSession) {
         const moved: string[] = [];
         const failed: string[] = [];
+        const dirs = new Set<string>([targetDir]);
         for (const sourcePath of uniquePaths) {
           try {
-            await client.moveFile(activeAccount.id, activeSession.name, sourcePath, targetDir);
+            const res = await client.moveFile(
+              activeAccount.id,
+              activeSession.name,
+              sourcePath,
+              targetDir,
+            );
             moved.push(sourcePath);
+            const actualPath = res?.path || `${targetDir.replace(/\/$/, '')}/${sourcePath.slice(sourcePath.lastIndexOf('/') + 1)}`;
+            const actualTargetDir = actualPath.slice(0, actualPath.lastIndexOf('/')) || '/content';
+            dirs.add(actualTargetDir);
             setFilesBySession((prev) => ({
               ...prev,
-              [currentKey]: moveEntryInTree(prev[currentKey] ?? [], sourcePath, targetDir),
+              [currentKey]: moveEntryInTree(prev[currentKey] ?? [], sourcePath, actualTargetDir),
             }));
           } catch (err) {
             failed.push(`${sourcePath}: ${String(err)}`);
           }
         }
-        const dirs = new Set<string>([targetDir]);
         for (const p of moved) dirs.add(p.slice(0, p.lastIndexOf('/')) || '/content');
-        await Promise.all(Array.from(dirs).map((dir) => loadDir(dir)));
+        const orderedDirs = Array.from(dirs).sort((a, b) => a.length - b.length);
+        for (const dir of orderedDirs) {
+          await loadDir(dir);
+        }
         if (failed.length > 0) {
           pushToast({ title: '部分文件移动失败', detail: failed.join('；'), tone: 'error' });
         } else {
+          const actualTargets = Array.from(dirs).filter((d) => d !== targetDir);
           pushToast({
             title: moved.length > 1 ? `已移动 ${moved.length} 项` : '已移动文件',
-            detail: targetDir,
+            detail: actualTargets.length === 1 ? actualTargets[0] : targetDir,
             tone: 'success',
           });
         }

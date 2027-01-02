@@ -116,6 +116,7 @@ export function SessionDrawer({
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
   const dragPathsRef = useRef<string[]>([]);
   const [viewMode, setViewMode] = useState<'list' | 'tree'>('list');
+  const [expandedTreePaths, setExpandedTreePaths] = useState<Set<string>>(() => new Set());
   const [showHidden, setShowHidden] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -156,6 +157,8 @@ export function SessionDrawer({
     setCurrentPath('/content');
     setHistory(['/content']);
     setHistIdx(0);
+    setViewMode('list');
+    setExpandedTreePaths(new Set());
     setSelectedPaths(new Set());
     selectionAnchorRef.current = null;
     setContextMenu(null);
@@ -296,12 +299,18 @@ export function SessionDrawer({
       for (const entry of entries) {
         if (!showHidden && entry.name.startsWith('.')) continue;
         out.push(entry);
-        if (entry.type === 'directory' && entry.children) walk(entry.children);
+        if (
+          entry.type === 'directory' &&
+          entry.children &&
+          (viewMode === 'list' || expandedTreePaths.has(entry.path))
+        ) {
+          walk(entry.children);
+        }
       }
     };
     walk(fileTree);
     return out;
-  }, [fileTree, showHidden]);
+  }, [expandedTreePaths, fileTree, showHidden, viewMode]);
 
   const selectedEntries = useMemo(
     () => allVisibleTreeEntries.filter((entry) => selectedPaths.has(entry.path)),
@@ -442,14 +451,24 @@ export function SessionDrawer({
     });
 
   const handleDirectoryDragOver = (e: React.DragEvent, entry: FileEntry) => {
+    if (entry.type !== 'directory') return;
     const paths = dragPathsRef.current;
-    if (!entry.children && entry.type === 'directory' && !canDropOnDirectory(paths, entry.path)) {
-      return;
+    if (paths.length === 0) {
+      try {
+        const raw = e.dataTransfer.getData('application/x-colab-gui-paths');
+        if (raw) paths.push(...(JSON.parse(raw) as string[]));
+      } catch {
+        // Ignore malformed drag payloads
+      }
     }
-    if (entry.type !== 'directory' || !canDropOnDirectory(paths, entry.path)) return;
     e.preventDefault();
     e.stopPropagation();
+    if (!canDropOnDirectory(paths, entry.path)) {
+      setDropTargetPath(null);
+      return;
+    }
     e.dataTransfer.dropEffect = 'move';
+    setIsDragOver(false);
     setDropTargetPath(entry.path);
   };
 
@@ -521,12 +540,27 @@ export function SessionDrawer({
     { id: 'notes', icon: <FileText className="h-3.5 w-3.5" />, label: '会话笔记' },
   ];
 
+  const toggleTreeDirectory = (entry: FileEntry) => {
+    if (entry.type !== 'directory') return;
+    const willExpand = !expandedTreePaths.has(entry.path);
+    setExpandedTreePaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(entry.path)) next.delete(entry.path);
+      else next.add(entry.path);
+      return next;
+    });
+    if (willExpand && isLiveMode && entry.children === undefined) {
+      void loadDir(entry.path);
+    }
+  };
+
   const renderTree = (entries: FileEntry[], depth: number) =>
     entries
       .filter((e) => showHidden || !e.name.startsWith('.'))
       .map((entry) => {
         const isDir = entry.type === 'directory';
         const isSelected = selectedPaths.has(entry.path);
+        const isExpanded = isDir && expandedTreePaths.has(entry.path);
         return (
           <div key={entry.path}>
             <div
@@ -543,7 +577,12 @@ export function SessionDrawer({
                 }
               }}
               onDrop={(e) => handleDirectoryDrop(e, entry)}
-              onClick={(e) => handleEntrySelectionClick(e, entry, allVisibleTreeEntries)}
+              onClick={(e) => {
+                handleEntrySelectionClick(e, entry, allVisibleTreeEntries);
+                if (isDir && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+                  toggleTreeDirectory(entry);
+                }
+              }}
               onDoubleClick={() => {
                 if (isDir) navigateTo(entry.path);
                 else onOpenPreview(entry);
@@ -562,14 +601,23 @@ export function SessionDrawer({
               }`}
             >
               <span className="flex min-w-0 items-center gap-2">
+                {isDir ? (
+                  <ChevronRight
+                    className={`h-3 w-3 shrink-0 text-text-muted transition-transform ${
+                      isExpanded ? 'rotate-90' : ''
+                    }`}
+                  />
+                ) : (
+                  <span className="h-3 w-3 shrink-0" />
+                )}
                 <FileTypeBadge name={entry.name} isDir={isDir} isDriveRoot={entry.isDriveRoot} />
                 <span className="truncate font-medium">{entry.name}</span>
               </span>
               <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-text-muted">
-                {isDir ? '▸' : formatBytes(entry.size)}
+                {isDir ? '' : formatBytes(entry.size)}
               </span>
             </div>
-            {isDir && entry.children && depth < 2 && renderTree(entry.children, depth + 1)}
+            {isDir && isExpanded && entry.children && renderTree(entry.children, depth + 1)}
           </div>
         );
       });
@@ -919,17 +967,25 @@ export function SessionDrawer({
             }`}
             onDragOver={(e) => {
               e.preventDefault();
-              if (!isDragOver) setIsDragOver(true);
+              if (dragPathsRef.current.length > 0) {
+                e.dataTransfer.dropEffect = 'move';
+                setDropTargetPath(currentPath);
+                if (!isDragOver) setIsDragOver(true);
+              } else if (Array.from(e.dataTransfer.types).includes('Files')) {
+                if (!isDragOver) setIsDragOver(true);
+              }
             }}
             onDragLeave={(e) => {
               if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
               setIsDragOver(false);
+              setDropTargetPath(null);
             }}
             onDrop={handleFileDrop}
           >
             {isDragOver && (
               <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-canvas/75 text-xs font-medium text-amber-accent">
-                松开上传到 {currentPath}
+                {dragPathsRef.current.length > 0 ? '松开移动到 ' : '松开上传到 '}
+                {currentPath}
               </div>
             )}
             {viewMode === 'list' ? (

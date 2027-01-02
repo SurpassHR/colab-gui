@@ -65,6 +65,13 @@ func SanitizeRemotePath(raw string) (string, error) {
 	return cleaned, nil
 }
 
+func writableContentDir(clean string) string {
+	if clean == "/content/drive" {
+		return "/content/drive/MyDrive"
+	}
+	return clean
+}
+
 func encodeContentsPath(remotePath string) string {
 	trimmed := strings.Trim(remotePath, "/")
 	parts := strings.Split(trimmed, "/")
@@ -185,6 +192,7 @@ func (s *Service) Mkdir(ctx context.Context, accountID, sessionName, remotePath 
 	if clean == "/content" {
 		return ErrInvalidPath
 	}
+	clean = writableContentDir(clean)
 	if s.bus != nil {
 		if client, err := s.bus.GetClient(ctx, accountID, sessionName); err == nil {
 			if sess, err := client.NewSession(); err == nil {
@@ -227,12 +235,13 @@ func (s *Service) Move(ctx context.Context, accountID, sessionName, sourcePath, 
 	if cleanSource == "/content" || cleanSource == "/content/drive" {
 		return "", ErrInvalidPath
 	}
+	cleanTargetDir = writableContentDir(cleanTargetDir)
 	if cleanTargetDir == cleanSource || strings.HasPrefix(cleanTargetDir, cleanSource+"/") {
 		return "", ErrInvalidPath
 	}
 	target := path.Join(cleanTargetDir, path.Base(cleanSource))
 	if target == cleanSource {
-		return "", fmt.Errorf("source and destination are the same: %s", cleanSource)
+		return target, nil
 	}
 
 	if s.bus != nil {
@@ -272,6 +281,7 @@ func (s *Service) UploadStream(ctx context.Context, accountID, sessionName, remo
 	if err != nil {
 		return err
 	}
+	cleanDir = writableContentDir(cleanDir)
 	target := path.Join(cleanDir, safeName)
 
 	// Prefer streaming over the multiplexed SSH connection (O(1) memory)

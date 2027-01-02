@@ -14,6 +14,18 @@ import (
 	"github.com/xmsthc/colab-gui/backend/internal/config"
 )
 
+func TestWritableContentDirMapsDriveRootToMyDrive(t *testing.T) {
+	if got := writableContentDir("/content/drive"); got != "/content/drive/MyDrive" {
+		t.Fatalf("expected /content/drive to map to MyDrive, got %q", got)
+	}
+	if got := writableContentDir("/content/drive/MyDrive/sub"); got != "/content/drive/MyDrive/sub" {
+		t.Fatalf("unexpected rewrite: %q", got)
+	}
+	if got := writableContentDir("/content"); got != "/content" {
+		t.Fatalf("unexpected rewrite: %q", got)
+	}
+}
+
 func TestFilesPathSanitizationAndSpaces(t *testing.T) {
 	if _, err := SanitizeRemotePath("../../etc/passwd"); !errors.Is(err, ErrInvalidPath) {
 		t.Fatalf("expected ErrInvalidPath for traversal, got %v", err)
