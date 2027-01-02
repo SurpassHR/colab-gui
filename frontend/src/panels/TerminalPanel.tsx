@@ -6,6 +6,134 @@ import { RefreshCw, Terminal, Trash2 } from 'lucide-react';
 import { useDemo } from '../demo/mockStore';
 
 const terminalCwdMap = new Map<string, string>();
+const LAST_CWD_PREFIX = 'colab-gui:last-cwd:';
+const LAST_PROMPT_PREFIX = 'colab-gui:last-prompt:';
+const LAST_PROMPT_SHELL_PREFIX = 'colab-gui:last-prompt:shell:';
+
+function getSessionCwdKey(accountId: string, sessionName: string): string {
+  return `${LAST_CWD_PREFIX}${accountId}::${sessionName}`;
+}
+
+export function readCachedSessionCwd(accountId: string, sessionName: string): string {
+  try {
+    const saved = window.localStorage.getItem(getSessionCwdKey(accountId, sessionName));
+    if (saved && saved.startsWith('/')) return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  return '/content';
+}
+
+function saveCachedSessionCwd(accountId: string, sessionName: string, cwd: string): void {
+  if (!cwd.startsWith('/')) return;
+  try {
+    window.localStorage.setItem(getSessionCwdKey(accountId, sessionName), cwd);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readCachedInstantPrompt(
+  accountId: string,
+  sessionName: string,
+  shell: string,
+): string {
+  try {
+    if (accountId && sessionName) {
+      const exact = window.localStorage.getItem(`${LAST_PROMPT_PREFIX}${accountId}::${sessionName}`);
+      if (exact) return exact;
+    }
+    const byShell = window.localStorage.getItem(`${LAST_PROMPT_SHELL_PREFIX}${shell || 'zsh'}`);
+    if (byShell) return byShell;
+  } catch {
+    // Ignore storage access errors
+  }
+  const cwd = accountId && sessionName ? readCachedSessionCwd(accountId, sessionName) : '/content';
+  if (shell === 'bash') {
+    return `root@${sessionName || 'shell'}:${cwd}# `;
+  }
+  // Match default Oh My Zsh (robbyrussell) prompt before first real prompt capture
+  return `\x1b[1;32m➜\x1b[0m  \x1b[36m${cwd}\x1b[0m `;
+}
+
+function saveCachedInstantPrompt(
+  accountId: string,
+  sessionName: string,
+  shell: string,
+  ansi: string,
+): void {
+  if (!ansi || ansi.length > 1024) return;
+  try {
+    if (accountId && sessionName) {
+      window.localStorage.setItem(`${LAST_PROMPT_PREFIX}${accountId}::${sessionName}`, ansi);
+    }
+    window.localStorage.setItem(`${LAST_PROMPT_SHELL_PREFIX}${shell || 'zsh'}`, ansi);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function sgrForCell(cell: NonNullable<ReturnType<NonNullable<ReturnType<XTerm['buffer']['active']['getLine']>>['getCell']>>): string {
+  if (cell.isAttributeDefault()) return '';
+  const codes: number[] = [];
+  if (cell.isBold()) codes.push(1);
+  if (cell.isDim()) codes.push(2);
+  if (cell.isItalic()) codes.push(3);
+  if (cell.isUnderline()) codes.push(4);
+  if (cell.isInverse()) codes.push(7);
+  if (cell.isFgRGB()) {
+    const c = cell.getFgColor();
+    codes.push(38, 2, (c >> 16) & 255, (c >> 8) & 255, c & 255);
+  } else if (cell.isFgPalette()) {
+    const c = cell.getFgColor();
+    codes.push(c < 8 ? 30 + c : c < 16 ? 90 + (c - 8) : 38);
+    if (c >= 16) codes.push(5, c);
+  }
+  if (cell.isBgRGB()) {
+    const c = cell.getBgColor();
+    codes.push(48, 2, (c >> 16) & 255, (c >> 8) & 255, c & 255);
+  } else if (cell.isBgPalette()) {
+    const c = cell.getBgColor();
+    codes.push(c < 8 ? 40 + c : c < 16 ? 100 + (c - 8) : 48);
+    if (c >= 16) codes.push(5, c);
+  }
+  return codes.length > 0 ? `\x1b[${codes.join(';')}m` : '';
+}
+
+function captureRenderedPromptAnsi(term: XTerm): string | null {
+  try {
+    const buf = term.buffer.active;
+    const rowIdx = buf.baseY + buf.cursorY;
+    const endCol = buf.cursorX;
+    if (endCol <= 0 || endCol > 120) return null;
+    const line = buf.getLine(rowIdx);
+    if (!line) return null;
+
+    const plain = line.translateToString(false, 0, endCol);
+    if (!plain.trim() || plain.startsWith('[colab-gui]') || plain.startsWith('[instant]')) {
+      return null;
+    }
+
+    let out = '';
+    let prevStyle = '';
+    const reuseCell = line.getCell(0);
+    if (!reuseCell) return null;
+    for (let col = 0; col < endCol; col += 1) {
+      const cell = line.getCell(col, reuseCell);
+      if (!cell || cell.getWidth() === 0) continue;
+      const style = sgrForCell(cell);
+      if (style !== prevStyle) {
+        out += style === '' ? '\x1b[0m' : `\x1b[0m${style}`;
+        prevStyle = style;
+      }
+      out += cell.getChars() || ' ';
+    }
+    if (prevStyle !== '') out += '\x1b[0m';
+    return out;
+  } catch {
+    return null;
+  }
+}
 
 export function parseOsc7Path(data: string): string | null {
   const trimmed = data.trim();
@@ -52,8 +180,15 @@ function resolveMockPath(cwd: string, targetRaw: string): string {
   return '/' + base.join('/');
 }
 
-function emitTerminalCwd(terminalId: string, cwd: string): void {
+function emitTerminalCwd(
+  terminalId: string,
+  cwd: string,
+  sessionRef?: { accountId: string; sessionName: string },
+): void {
   terminalCwdMap.set(terminalId, cwd);
+  if (sessionRef) {
+    saveCachedSessionCwd(sessionRef.accountId, sessionRef.sessionName, cwd);
+  }
   window.dispatchEvent(
     new CustomEvent('colab:terminal-cwd', {
       detail: { terminalId, path: cwd },
@@ -71,6 +206,9 @@ function terminalFontStack(font?: string, fallback?: string): string {
 interface TerminalPanelProps {
   terminalId: string;
   compactHeader?: boolean;
+  pendingSession?: { accountId: string; sessionName: string };
+  connectError?: string | null;
+  onRetryConnect?: () => void;
   onTerminated?: (terminalId: string) => void;
   onOpenSessionTerminal?: (accountId: string, sessionName: string) => Promise<void> | void;
 }
@@ -78,6 +216,9 @@ interface TerminalPanelProps {
 export function TerminalPanel({
   terminalId,
   compactHeader = false,
+  pendingSession,
+  connectError = null,
+  onRetryConnect,
   onTerminated,
   onOpenSessionTerminal,
 }: TerminalPanelProps) {
@@ -98,6 +239,13 @@ export function TerminalPanel({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
+  const fitAddonRef = useRef<FitAddon | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const pendingInputRef = useRef<string>('');
+  const instantPromptActiveRef = useRef<boolean>(false);
+  const localLineRef = useRef<string>('');
+  const userTypedRef = useRef<boolean>(false);
+  const sessionRefObj = useRef<{ accountId: string; sessionName: string } | null>(null);
   const addPortRef = useRef(addDetectedPort);
   addPortRef.current = addDetectedPort;
 
@@ -105,13 +253,35 @@ export function TerminalPanel({
   const [openingKey, setOpeningKey] = useState<string | null>(null);
 
   const info = terminals.find((t) => t.id === terminalId);
-  const acct = accounts.find((a) => a.id === info?.accountId);
-  const session = acct?.sessions.find((s) => s.name === info?.sessionName);
+  const targetAccountId = info?.accountId ?? pendingSession?.accountId ?? '';
+  const targetSessionName = info?.sessionName ?? pendingSession?.sessionName ?? '';
+  const hasSessionTarget = Boolean(info) || Boolean(pendingSession);
+  sessionRefObj.current =
+    targetAccountId && targetSessionName
+      ? { accountId: targetAccountId, sessionName: targetSessionName }
+      : null;
+
+  const acct = accounts.find((a) => a.id === targetAccountId);
+  const session = acct?.sessions.find((s) => s.name === targetSessionName);
   const reconnectSeq = info?.reconnectSeq ?? 0;
 
+  const safeFit = () => {
+    const host = containerRef.current;
+    const fitAddon = fitAddonRef.current;
+    if (!host || !fitAddon || !host.isConnected || host.clientWidth < 40 || host.clientHeight < 40) {
+      return;
+    }
+    try {
+      fitAddon.fit();
+    } catch {
+      // Ignore transient resize states
+    }
+  };
+
+  // Mount XTerm ONCE per session pane so transitioning pending -> live never flickers or drops typed input
   useEffect(() => {
     const host = containerRef.current;
-    if (!host || !info) return;
+    if (!host || !hasSessionTarget) return;
 
     const term = new XTerm({
       cursorBlink: true,
@@ -137,29 +307,97 @@ export function TerminalPanel({
         brightYellow: '#fcd34d',
       },
     });
-    let disposed = false;
-    const safeFit = () => {
-      if (disposed || !host.isConnected || host.clientWidth < 40 || host.clientHeight < 40) return;
-      try {
-        fitAddon.fit();
-      } catch {
-        // Ignore transient dockview resize states
-      }
-    };
-
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon());
+    term.open(host);
+    termRef.current = term;
+    fitAddonRef.current = fitAddon;
+    const rafId = window.requestAnimationFrame(() => {
+      safeFit();
+      term.focus();
+    });
+
+    // Paint p10k-style Instant Prompt at row 0 using the last real captured ANSI prompt
+    if (isLiveMode || !info) {
+      const sName = targetSessionName || activeSession?.name || 'shell';
+      const promptAnsi = readCachedInstantPrompt(
+        targetAccountId,
+        sName,
+        settings.terminalShell || 'zsh',
+      );
+      instantPromptActiveRef.current = true;
+      localLineRef.current = '';
+      pendingInputRef.current = '';
+      userTypedRef.current = false;
+      term.write(promptAnsi);
+    }
+
+    const dataDisp = term.onData((data) => {
+      userTypedRef.current = true;
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(new TextEncoder().encode(data));
+        return;
+      }
+      if (!isLiveMode && info) return;
+      // Buffer keystrokes during SSH / WS handshake and echo safe printable chars onto the Instant Prompt
+      pendingInputRef.current += data;
+      if (instantPromptActiveRef.current) {
+        if (data === '\r') {
+          localLineRef.current = '';
+          term.write('\r\n');
+        } else if (data === '\u007f') {
+          if (localLineRef.current.length > 0) {
+            localLineRef.current = localLineRef.current.slice(0, -1);
+            term.write('\b \b');
+          }
+        } else if (data.length === 1 && data >= ' ') {
+          localLineRef.current += data;
+          term.write(data);
+        }
+      }
+    });
+
+    const observer = new ResizeObserver(() => {
+      window.requestAnimationFrame(() => {
+        safeFit();
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+        }
+      });
+    });
+    observer.observe(host);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+      dataDisp.dispose();
+      instantPromptActiveRef.current = false;
+      pendingInputRef.current = '';
+      localLineRef.current = '';
+      wsRef.current = null;
+      fitAddonRef.current = null;
+      term.dispose();
+      termRef.current = null;
+    };
+    // Mount once per session pane target (never re-create XTerm when terminalId resolves)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasSessionTarget, targetAccountId, targetSessionName, isLiveMode]);
+
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term || !info || !terminalId) return;
+
+    let disposed = false;
     const osc7Disp = term.parser.registerOscHandler(7, (data) => {
       const parsed = parseOsc7Path(data);
       if (parsed) {
-        emitTerminalCwd(terminalId, parsed);
+        emitTerminalCwd(terminalId, parsed, sessionRefObj.current ?? undefined);
       }
       return true;
     });
-    term.open(host);
-    termRef.current = term;
-    const rafId = window.requestAnimationFrame(safeFit);
 
     const readBufferCwd = (): string | null => {
       try {
@@ -176,16 +414,16 @@ export function TerminalPanel({
       }
     };
 
-    const sessionLabel = info?.sessionName ?? activeSession?.name ?? 'shell';
+    const sessionLabel = info.sessionName ?? activeSession?.name ?? 'shell';
     const gpuLabel = session?.accelerator ?? activeSession?.accelerator ?? 'CPU';
 
     // Live Go backend WebSocket PTY bridge
     if (isLiveMode && apiClient) {
       setWsStatus('connecting');
-      term.writeln(`\x1b[90m[colab-gui] 正在连接 SSH 终端 (${info.sessionName})…\x1b[0m`);
       const wsUrl = apiClient.buildWsUrl(`/api/ws/terminals/${encodeURIComponent(terminalId)}`);
       const ws = new WebSocket(wsUrl);
       ws.binaryType = 'arraybuffer';
+      wsRef.current = ws;
 
       const sendResize = () => {
         if (ws.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
@@ -193,21 +431,58 @@ export function TerminalPanel({
         }
       };
 
+      const clearInstantPromptIfActive = () => {
+        if (instantPromptActiveRef.current) {
+          instantPromptActiveRef.current = false;
+          localLineRef.current = '';
+          term.write('\x1b[2J\x1b[H');
+        }
+      };
+
       ws.onopen = () => {
-        if (!disposed) setWsStatus('connected');
+        if (disposed) return;
+        setWsStatus('connected');
         safeFit();
         sendResize();
+        if (pendingInputRef.current) {
+          const queued = pendingInputRef.current;
+          pendingInputRef.current = '';
+          ws.send(new TextEncoder().encode(queued));
+        }
         term.focus();
       };
+      let captureTimer: number | null = null;
+      let capturedInitialPrompt = false;
+      const schedulePromptCapture = () => {
+        if (capturedInitialPrompt || userTypedRef.current) return;
+        if (captureTimer !== null) window.clearTimeout(captureTimer);
+        captureTimer = window.setTimeout(() => {
+          captureTimer = null;
+          if (disposed || capturedInitialPrompt || userTypedRef.current) return;
+          const captured = captureRenderedPromptAnsi(term);
+          if (captured) {
+            capturedInitialPrompt = true;
+            saveCachedInstantPrompt(
+              info.accountId,
+              info.sessionName,
+              settings.terminalShell || 'zsh',
+              captured,
+            );
+          }
+        }, 180);
+      };
+
       ws.onmessage = (evt) => {
+        clearInstantPromptIfActive();
         if (evt.data instanceof ArrayBuffer) {
-          term.write(new Uint8Array(evt.data));
+          term.write(new Uint8Array(evt.data), schedulePromptCapture);
         } else if (typeof evt.data === 'string') {
-          term.write(evt.data);
+          term.write(evt.data, schedulePromptCapture);
         }
       };
       ws.onerror = () => {
         if (!disposed) {
+          clearInstantPromptIfActive();
           term.writeln('\r\n\x1b[31m[colab-gui] 终端 WebSocket 连接出错，请点击右上角「重连」或重新打开终端\x1b[0m');
         }
       };
@@ -219,18 +494,14 @@ export function TerminalPanel({
         }
       };
 
-      const liveDataDisp = term.onData((data) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(new TextEncoder().encode(data));
-        }
-      });
-
       const onSendInput = (evt: Event) => {
         const detail = (evt as CustomEvent<{ terminalId?: string; data?: string }>).detail;
         if (!detail || detail.terminalId !== terminalId || !detail.data) return;
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(new TextEncoder().encode(detail.data));
           term.focus();
+        } else {
+          pendingInputRef.current += detail.data;
         }
       };
       const onRequestCwd = (evt: Event) => {
@@ -238,7 +509,7 @@ export function TerminalPanel({
         if (!detail || detail.terminalId !== terminalId) return;
         const known = terminalCwdMap.get(terminalId) ?? readBufferCwd();
         if (known) {
-          emitTerminalCwd(terminalId, known);
+          emitTerminalCwd(terminalId, known, sessionRefObj.current ?? undefined);
           return;
         }
         if (ws.readyState === WebSocket.OPEN) {
@@ -250,30 +521,26 @@ export function TerminalPanel({
       window.addEventListener('colab:terminal-send-input', onSendInput);
       window.addEventListener('colab:terminal-request-cwd', onRequestCwd);
 
-      const liveObserver = new ResizeObserver(() => {
-        window.requestAnimationFrame(() => {
-          safeFit();
-          sendResize();
-        });
-      });
-      liveObserver.observe(host);
-
       return () => {
         disposed = true;
-        window.cancelAnimationFrame(rafId);
+        if (captureTimer !== null) window.clearTimeout(captureTimer);
         window.removeEventListener('colab:terminal-send-input', onSendInput);
         window.removeEventListener('colab:terminal-request-cwd', onRequestCwd);
         osc7Disp.dispose();
-        liveObserver.disconnect();
-        liveDataDisp.dispose();
+        if (wsRef.current === ws) wsRef.current = null;
         // Close WS ONLY — never terminate backend PTY on unmount/reload
         ws.close();
-        term.dispose();
-        termRef.current = null;
       };
     }
 
-    let mockCwd = '/content';
+    // Demo/mock interactive shell (clears transient instant prompt cleanly if shown)
+    if (instantPromptActiveRef.current) {
+      instantPromptActiveRef.current = false;
+      localLineRef.current = '';
+      term.write('\x1b[2J\x1b[H');
+    }
+
+    let mockCwd = readCachedSessionCwd(info.accountId, info.sessionName);
     terminalCwdMap.set(terminalId, mockCwd);
     const makePrompt = () => `\x1b[36mroot@${sessionLabel}\x1b[0m:\x1b[33m${mockCwd}\x1b[0m# `;
 
@@ -307,6 +574,7 @@ export function TerminalPanel({
         const arg = cmd.slice(2).trim().replace(/^['"]|['"]$/g, '');
         mockCwd = resolveMockPath(mockCwd, arg);
         terminalCwdMap.set(terminalId, mockCwd);
+        saveCachedSessionCwd(info.accountId, info.sessionName, mockCwd);
       } else if (cmd === 'ls' || cmd.startsWith('ls ')) {
         term.writeln(
           session?.driveMounted
@@ -369,28 +637,19 @@ export function TerminalPanel({
     const onMockRequestCwd = (evt: Event) => {
       const detail = (evt as CustomEvent<{ terminalId?: string }>).detail;
       if (!detail || detail.terminalId !== terminalId) return;
-      emitTerminalCwd(terminalId, mockCwd);
+      emitTerminalCwd(terminalId, mockCwd, sessionRefObj.current ?? undefined);
     };
     window.addEventListener('colab:terminal-send-input', onMockSendInput);
     window.addEventListener('colab:terminal-request-cwd', onMockRequestCwd);
 
-    const observer = new ResizeObserver(() => {
-      window.requestAnimationFrame(safeFit);
-    });
-    observer.observe(host);
-
     return () => {
       disposed = true;
-      window.cancelAnimationFrame(rafId);
       window.removeEventListener('colab:terminal-send-input', onMockSendInput);
       window.removeEventListener('colab:terminal-request-cwd', onMockRequestCwd);
       osc7Disp.dispose();
-      observer.disconnect();
       dataDisp.dispose();
-      term.dispose();
-      termRef.current = null;
     };
-    // Intentionally initialize once per terminal instance / reconnect trigger
+    // Intentionally attach once per terminal instance / reconnect trigger
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terminalId, Boolean(info), isLiveMode, apiClient, reconnectSeq]);
 
@@ -401,7 +660,7 @@ export function TerminalPanel({
     term.options.fontSize = settings.terminalFontSize || 12.5;
   }, [settings.terminalFont, settings.terminalFallbackFont, settings.terminalFontSize]);
 
-  if (!info) {
+  if (!info && !pendingSession) {
     const activeSessions = accounts.flatMap((account) =>
       account.sessions
         .filter((session) => !session.remoteOnly)
@@ -465,13 +724,18 @@ export function TerminalPanel({
     );
   }
 
-  const effectiveStatus = isLiveMode
-    ? wsStatus === 'connected'
-      ? 'connected'
-      : wsStatus === 'connecting'
-        ? 'reconnecting'
-        : 'exited'
-    : info.status;
+  const isPending = !info && Boolean(pendingSession);
+  const effectiveStatus = isPending
+    ? connectError
+      ? 'exited'
+      : 'instant'
+    : isLiveMode
+      ? wsStatus === 'connected'
+        ? 'connected'
+        : wsStatus === 'connecting'
+          ? 'reconnecting'
+          : 'exited'
+      : (info?.status ?? 'connected');
 
   return (
     <div className="flex h-full flex-col bg-[#101318]">
@@ -485,14 +749,16 @@ export function TerminalPanel({
             className={`h-2 w-2 shrink-0 rounded-full ${
               effectiveStatus === 'connected'
                 ? 'bg-teal-accent'
-                : effectiveStatus === 'reconnecting'
-                  ? 'bg-amber-accent'
-                  : 'bg-danger'
+                : effectiveStatus === 'instant'
+                  ? 'animate-pulse bg-amber-accent'
+                  : effectiveStatus === 'reconnecting'
+                    ? 'bg-amber-accent'
+                    : 'bg-danger'
             }`}
           />
           {!compactHeader && (
             <span className="truncate whitespace-nowrap font-mono text-text-primary">
-              {acct?.email} / {info.sessionName}
+              {acct?.email} / {targetSessionName}
             </span>
           )}
           <span
@@ -500,37 +766,57 @@ export function TerminalPanel({
               compactHeader ? 'text-text-secondary' : 'hidden bg-canvas text-text-muted xl:inline'
             }`}
           >
-            {effectiveStatus === 'reconnecting'
-              ? '正在重连…'
-              : effectiveStatus === 'exited'
-                ? '已断开'
-                : compactHeader
-                  ? `已连接 · 256 KB 缓冲`
-                  : '256 KB 缓冲 · 刷新保留'}
+            {isPending
+              ? connectError
+                ? `连接失败 · ${connectError}`
+                : '即时提示 · 后台连接中'
+              : effectiveStatus === 'reconnecting'
+                ? '正在重连…'
+                : effectiveStatus === 'exited'
+                  ? '已断开'
+                  : compactHeader
+                    ? `已连接 · 256 KB 缓冲`
+                    : '256 KB 缓冲 · 刷新保留'}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => simulateTerminalReconnect(info.id)}
-            className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
-            title={isLiveMode ? '从后端环形缓冲区重新连接此终端' : '模拟断线后从后端环形缓冲区重连'}
-          >
-            <RefreshCw className={`h-3 w-3 ${effectiveStatus === 'reconnecting' ? 'animate-spin text-amber-accent' : ''}`} />
-            {isLiveMode ? '重连' : '重连演示'}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              terminateTerminal(info.id);
-              onTerminated?.(info.id);
-            }}
-            className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger"
-            title="显式终止远端 shell 进程（区别于折叠/关闭标签）"
-          >
-            <Trash2 className="h-3 w-3" />
-            终止
-          </button>
+          {isPending ? (
+            connectError && onRetryConnect ? (
+              <button
+                type="button"
+                onClick={onRetryConnect}
+                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-teal-soft px-2 text-teal-accent transition-colors hover:bg-teal-accent/25"
+              >
+                <RefreshCw className="h-3 w-3" />
+                重试连接
+              </button>
+            ) : null
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => info && simulateTerminalReconnect(info.id)}
+                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
+                title={isLiveMode ? '从后端环形缓冲区重新连接此终端' : '模拟断线后从后端环形缓冲区重连'}
+              >
+                <RefreshCw className={`h-3 w-3 ${effectiveStatus === 'reconnecting' ? 'animate-spin text-amber-accent' : ''}`} />
+                {isLiveMode ? '重连' : '重连演示'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!info) return;
+                  terminateTerminal(info.id);
+                  onTerminated?.(info.id);
+                }}
+                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger"
+                title="显式终止远端 shell 进程（区别于折叠/关闭标签）"
+              >
+                <Trash2 className="h-3 w-3" />
+                终止
+              </button>
+            </>
+          )}
         </div>
       </div>
       <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden" />

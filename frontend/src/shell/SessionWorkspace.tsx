@@ -7,6 +7,7 @@ import {
   Folder,
   HardDrive,
   PanelLeft,
+  RefreshCw,
   Rocket,
   RotateCcw,
   Rows2,
@@ -71,6 +72,8 @@ export function SessionWorkspace({
     terminals,
     deployments,
     telemetry,
+    isLiveMode,
+    isDesktopMode,
     createTerminal,
     startDriveMount,
     restartKernel,
@@ -84,6 +87,10 @@ export function SessionWorkspace({
   const [splitMode, setSplitMode] = useState<TerminalSplitMode>('none');
   const splitOpen = splitMode !== 'none';
   const [creatingTerm, setCreatingTerm] = useState(false);
+  const [creatingSecondaryTerm, setCreatingSecondaryTerm] = useState(false);
+  const [primaryTerminated, setPrimaryTerminated] = useState(false);
+  const [autoConnectFailed, setAutoConnectFailed] = useState(false);
+  const [secondaryConnectFailed, setSecondaryConnectFailed] = useState(false);
   const [drawerResizing, setDrawerResizing] = useState(false);
   const [primaryTermId, setPrimaryTermId] = useState('');
   const [secondaryTermId, setSecondaryTermId] = useState('');
@@ -91,6 +98,7 @@ export function SessionWorkspace({
     null,
   );
   const pendingCwdSyncRef = useRef(false);
+  const autoConnectKeyRef = useRef<string | null>(null);
 
   const account = accounts.find((a) => a.id === accountId);
   const session = account?.sessions.find((s) => s.name === sessionName);
@@ -114,52 +122,145 @@ export function SessionWorkspace({
     }
   }, [accountId, isActive, sessionName, selectSession]);
 
+  const sessionKey = `${accountId}::${sessionName}`;
+  const effectivePrimaryTermId =
+    primaryTermId && sessionTerminals.some((t) => t.id === primaryTermId)
+      ? primaryTermId
+      : (sessionTerminals[0]?.id ?? '');
+
+  useEffect(() => {
+    setPrimaryTerminated(false);
+    setAutoConnectFailed(false);
+    setSecondaryConnectFailed(false);
+    setSplitMode('none');
+    setSecondaryTermId('');
+  }, [sessionKey]);
+
   useEffect(() => {
     if (sessionTerminals.length === 0) {
       setPrimaryTermId('');
       setSecondaryTermId('');
+      if (!creatingSecondaryTerm && splitOpen) {
+        setSplitMode('none');
+        setSecondaryConnectFailed(false);
+      }
       return;
     }
     if (!primaryTermId || !sessionTerminals.some((t) => t.id === primaryTermId)) {
       setPrimaryTermId(sessionTerminals[0].id);
     }
-    if (splitOpen && sessionTerminals.length > 1) {
+    if (splitOpen && !creatingSecondaryTerm && secondaryTermId) {
+      if (!sessionTerminals.some((t) => t.id === secondaryTermId)) {
+        setSecondaryTermId('');
+        setSecondaryConnectFailed(false);
+        setSplitMode('none');
+      }
+    } else if (splitOpen && !creatingSecondaryTerm && sessionTerminals.length > 1) {
       const other = sessionTerminals.find((t) => t.id !== primaryTermId);
       if (other) setSecondaryTermId(other.id);
     }
-  }, [primaryTermId, sessionTerminals, splitOpen]);
+  }, [primaryTermId, secondaryTermId, sessionTerminals, splitOpen, creatingSecondaryTerm]);
 
   const handleOpenTerminal = async (targetSplitMode?: TerminalSplitMode) => {
-    if (creatingTerm || !session || session.remoteOnly) return;
-    setCreatingTerm(true);
+    const isSecondary = Boolean(targetSplitMode && targetSplitMode !== 'none');
+    if ((isSecondary ? creatingSecondaryTerm : creatingTerm) || !session || session.remoteOnly) {
+      return;
+    }
+    if (isSecondary) {
+      setCreatingSecondaryTerm(true);
+      setSecondaryConnectFailed(false);
+    } else {
+      setCreatingTerm(true);
+      setPrimaryTerminated(false);
+      setAutoConnectFailed(false);
+    }
     try {
       const created = await createTerminal(accountId, sessionName);
-      if (!created) return;
-      if (targetSplitMode && targetSplitMode !== 'none') {
+      if (!created) {
+        if (isSecondary) {
+          setSecondaryConnectFailed(true);
+        } else {
+          setAutoConnectFailed(true);
+        }
+        return;
+      }
+      if (isSecondary) {
         setSecondaryTermId(created.id);
-        setSplitMode(targetSplitMode);
       } else {
         setPrimaryTermId(created.id);
       }
     } finally {
-      setCreatingTerm(false);
+      if (isSecondary) {
+        setCreatingSecondaryTerm(false);
+      } else {
+        setCreatingTerm(false);
+      }
     }
   };
+
+  const handleTerminated = (terminatedId: string) => {
+    if (terminatedId === secondaryTermId) {
+      setSecondaryTermId('');
+      setSecondaryConnectFailed(false);
+      setSplitMode('none');
+      return;
+    }
+    if (terminatedId === effectivePrimaryTermId) {
+      if (splitOpen && secondaryTermId && secondaryTermId !== terminatedId) {
+        setPrimaryTermId(secondaryTermId);
+        setSecondaryTermId('');
+        setSecondaryConnectFailed(false);
+        setSplitMode('none');
+      } else {
+        setPrimaryTermId('');
+        setPrimaryTerminated(true);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!isActive || !session || session.remoteOnly || activeDeploy) return;
+    if (sessionTerminals.length > 0) {
+      autoConnectKeyRef.current = sessionKey;
+      setAutoConnectFailed(false);
+      setPrimaryTerminated(false);
+      return;
+    }
+    if (isDesktopMode && !isLiveMode) return;
+    if (autoConnectKeyRef.current === sessionKey || creatingTerm) return;
+    autoConnectKeyRef.current = sessionKey;
+    void handleOpenTerminal();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isActive,
+    sessionKey,
+    Boolean(session),
+    Boolean(session?.remoteOnly),
+    Boolean(activeDeploy),
+    sessionTerminals.length,
+    isDesktopMode,
+    isLiveMode,
+    creatingTerm,
+  ]);
 
   const handleSelectSplitMode = (nextMode: TerminalSplitMode) => {
     if (nextMode === 'none') {
       setSplitMode('none');
+      setSecondaryConnectFailed(false);
       return;
     }
     if (splitMode !== 'none') {
       setSplitMode(nextMode);
       return;
     }
-    const existingOther = sessionTerminals.find((t) => t.id !== primaryTermId);
+    // Optimistically split at frame 0 so the user immediately sees the second pane & Instant Prompt
+    setSplitMode(nextMode);
+    const existingOther = sessionTerminals.find((t) => t.id !== effectivePrimaryTermId);
     if (existingOther) {
       setSecondaryTermId(existingOther.id);
-      setSplitMode(nextMode);
+      setSecondaryConnectFailed(false);
     } else {
+      setSecondaryTermId('');
       void handleOpenTerminal(nextMode);
     }
   };
@@ -553,7 +654,25 @@ export function SessionWorkspace({
                 </button>
               </div>
             </div>
-          ) : splitOpen && secondaryTermId ? (
+          ) : isDesktopMode && !isLiveMode && !effectivePrimaryTermId ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs">
+              <RefreshCw className="h-5 w-5 animate-spin text-amber-accent" />
+              <div className="font-medium text-text-primary">等待本地后端就绪…</div>
+            </div>
+          ) : !splitOpen && primaryTerminated && !effectivePrimaryTermId ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs">
+              <TerminalIcon className="h-7 w-7 text-text-muted opacity-60" />
+              <div className="font-medium text-text-primary">终端进程已终止</div>
+              <button
+                type="button"
+                onClick={() => void handleOpenTerminal()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-soft px-4 font-medium text-teal-accent hover:bg-teal-accent/25"
+              >
+                <TerminalIcon className="h-3.5 w-3.5" />
+                打开新终端
+              </button>
+            </div>
+          ) : splitOpen ? (
             <div
               className={`grid min-h-0 flex-1 ${
                 splitMode === 'vertical'
@@ -563,7 +682,11 @@ export function SessionWorkspace({
             >
               <div className="min-h-0 min-w-0 overflow-hidden">
                 <TerminalPanel
-                  terminalId={primaryTermId}
+                  terminalId={effectivePrimaryTermId}
+                  pendingSession={{ accountId, sessionName }}
+                  connectError={autoConnectFailed ? 'SSH 通道建立失败' : null}
+                  onRetryConnect={() => void handleOpenTerminal()}
+                  onTerminated={handleTerminated}
                   compactHeader
                   onOpenSessionTerminal={(aid, sname) => {
                     if (aid === accountId && sname === sessionName) void handleOpenTerminal();
@@ -573,6 +696,10 @@ export function SessionWorkspace({
               <div className="min-h-0 min-w-0 overflow-hidden">
                 <TerminalPanel
                   terminalId={secondaryTermId}
+                  pendingSession={{ accountId, sessionName }}
+                  connectError={secondaryConnectFailed ? 'SSH 通道建立失败' : null}
+                  onRetryConnect={() => void handleOpenTerminal(splitMode)}
+                  onTerminated={handleTerminated}
                   compactHeader
                   onOpenSessionTerminal={(aid, sname) => {
                     if (aid === accountId && sname === sessionName) void handleOpenTerminal(splitMode);
@@ -583,7 +710,11 @@ export function SessionWorkspace({
           ) : (
             <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
               <TerminalPanel
-                terminalId={primaryTermId}
+                terminalId={effectivePrimaryTermId}
+                pendingSession={{ accountId, sessionName }}
+                connectError={autoConnectFailed ? 'SSH 通道建立失败' : null}
+                onRetryConnect={() => void handleOpenTerminal()}
+                onTerminated={handleTerminated}
                 compactHeader
                 onOpenSessionTerminal={(aid, sname) => {
                   if (aid === accountId && sname === sessionName) void handleOpenTerminal();
