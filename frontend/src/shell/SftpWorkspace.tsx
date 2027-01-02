@@ -4,29 +4,31 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   Eye,
   EyeOff,
   Folder,
+  FolderPlus,
   Home,
   RefreshCw,
   Search,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import type { FileEntry } from '../api/types';
 import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge, type LocalFsEntry } from '../platform/bridge';
-import { FilePreviewPanel } from '../panels/FilePreviewPanel';
+import { NewFolderModal } from '../modals/NewFolderModal';
 import { FileTypeBadge as TypeBadge, findDirEntries, formatBytes, getFileTypeMeta } from './fileMeta';
 
 type SortCol = 'name' | 'mtime' | 'size' | 'type';
 
 interface SftpWorkspaceProps {
-  initialPreview?: { entry: FileEntry; accountId: string; sessionName: string } | null;
-  onClearInitialPreview?: () => void;
+  onOpenPreview: (entry: FileEntry) => void;
 }
 
-export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWorkspaceProps) {
+export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
   const bridge = getPlatformBridge();
   const isDesktop = bridge.isDesktop;
   const {
@@ -39,6 +41,9 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
     selectSession,
     loadDir,
     uploadFiles,
+    deleteFiles,
+    mkdir,
+    moveFiles,
     refreshFiles,
     pushToast,
   } = useDemo();
@@ -66,6 +71,16 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
   const remoteHistIdxRef = useRef(0);
   remoteHistIdxRef.current = remoteHistIdx;
   const [remoteSelected, setRemoteSelected] = useState<FileEntry | null>(null);
+  const [remoteSelectedPaths, setRemoteSelectedPaths] = useState<Set<string>>(() => new Set());
+  const remoteAnchorRef = useRef<string | null>(null);
+  const [remoteMenu, setRemoteMenu] = useState<{
+    x: number;
+    y: number;
+    entry: FileEntry;
+  } | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [remoteDropTarget, setRemoteDropTarget] = useState<string | null>(null);
+  const dragPathsRef = useRef<string[]>([]);
   const [remoteShowHidden, setRemoteShowHidden] = useState(false);
   const [remoteSearch, setRemoteSearch] = useState('');
   const [remoteSort, setRemoteSort] = useState<{ col: SortCol; asc: boolean }>({ col: 'name', asc: true });
@@ -73,19 +88,25 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
   const draggedLocalRef = useRef<LocalFsEntry | null>(null);
 
   const [transferring, setTransferring] = useState(false);
-  const [preview, setPreview] = useState<{
-    entry: FileEntry;
-    accountId: string;
-    sessionName: string;
-  } | null>(initialPreview ?? null);
 
   const webFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (initialPreview) {
-      setPreview(initialPreview);
-    }
-  }, [initialPreview]);
+    if (!remoteMenu) return;
+    const closeOnPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest('[data-sftp-context-menu]')) return;
+      setRemoteMenu(null);
+    };
+    const closeOnKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRemoteMenu(null);
+    };
+    document.addEventListener('pointerdown', closeOnPointerDown, true);
+    document.addEventListener('keydown', closeOnKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnPointerDown, true);
+      document.removeEventListener('keydown', closeOnKeyDown);
+    };
+  }, [remoteMenu]);
 
   const loadLocal = useCallback(
     async (dirPath: string, pushHistory = true) => {
@@ -132,9 +153,63 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDesktop]);
 
+  const clearRemoteSelection = () => {
+    setRemoteSelected(null);
+    setRemoteSelectedPaths(new Set());
+    remoteAnchorRef.current = null;
+    setRemoteMenu(null);
+    dragPathsRef.current = [];
+    setRemoteDropTarget(null);
+  };
+
+  const selectRemoteOnly = (entry: FileEntry) => {
+    setRemoteSelected(entry);
+    setRemoteSelectedPaths(new Set([entry.path]));
+    remoteAnchorRef.current = entry.path;
+  };
+
+  const toggleRemoteSelection = (entry: FileEntry) => {
+    setRemoteSelected(entry);
+    setRemoteSelectedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(entry.path)) next.delete(entry.path);
+      else next.add(entry.path);
+      return next;
+    });
+    remoteAnchorRef.current = entry.path;
+  };
+
+  const handleRemoteEntryClick = (
+    e: React.MouseEvent,
+    entry: FileEntry,
+    orderedEntries: FileEntry[],
+  ) => {
+    if (e.shiftKey) {
+      const anchor = remoteAnchorRef.current;
+      const paths = orderedEntries.map((item) => item.path);
+      const anchorIdx = anchor ? paths.indexOf(anchor) : -1;
+      const targetIdx = paths.indexOf(entry.path);
+      if (anchorIdx >= 0 && targetIdx >= 0) {
+        const start = Math.min(anchorIdx, targetIdx);
+        const end = Math.max(anchorIdx, targetIdx);
+        const range = paths.slice(start, end + 1);
+        setRemoteSelected(entry);
+        setRemoteSelectedPaths((prev) =>
+          e.metaKey || e.ctrlKey ? new Set([...prev, ...range]) : new Set(range),
+        );
+        return;
+      }
+    }
+    if (e.metaKey || e.ctrlKey) {
+      toggleRemoteSelection(entry);
+      return;
+    }
+    selectRemoteOnly(entry);
+  };
+
   const navigateRemote = (nextPath: string) => {
     setRemotePath(nextPath);
-    setRemoteSelected(null);
+    clearRemoteSelection();
     const idx = remoteHistIdxRef.current;
     setRemoteHistory((prev) => {
       const sliced = prev.slice(0, idx + 1);
@@ -207,6 +282,101 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
     });
   }, [rawRemoteEntries, remoteSearch, remoteShowHidden, remoteSort]);
 
+  const selectedRemoteEntries = useMemo(
+    () => rawRemoteEntries.filter((entry) => remoteSelectedPaths.has(entry.path)),
+    [rawRemoteEntries, remoteSelectedPaths],
+  );
+  const remoteMenuTargets =
+    remoteMenu && remoteSelectedPaths.has(remoteMenu.entry.path)
+      ? selectedRemoteEntries
+      : remoteMenu
+        ? [remoteMenu.entry]
+        : [];
+
+  const handleDeleteRemotePaths = async (paths: string[]) => {
+    const eligible = paths.filter((path) => {
+      if (path === '/content' || path === '/content/drive') return false;
+      const entry = rawRemoteEntries.find((item) => item.path === path);
+      return !entry?.isDriveRoot;
+    });
+    setRemoteMenu(null);
+    if (eligible.length === 0) return;
+    await deleteFiles(eligible);
+    setRemoteSelectedPaths(new Set());
+    setRemoteSelected(null);
+  };
+
+  const handleCopyRemotePath = (entry: FileEntry) => {
+    void navigator.clipboard?.writeText(entry.path).catch(() => {});
+    pushToast({ title: '已复制远端路径', detail: entry.path, tone: 'info' });
+    setRemoteMenu(null);
+  };
+
+  const startDraggingRemoteEntry = (e: React.DragEvent, entry: FileEntry) => {
+    if (entry.isDriveRoot || entry.path === '/content' || entry.path === '/content/drive') {
+      e.preventDefault();
+      return;
+    }
+    const entries =
+      remoteSelectedPaths.has(entry.path) && selectedRemoteEntries.length > 0
+        ? selectedRemoteEntries
+        : [entry];
+    const paths = entries
+      .filter((item) => !item.isDriveRoot && item.path !== '/content' && item.path !== '/content/drive')
+      .map((item) => item.path);
+    dragPathsRef.current = paths;
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      e.dataTransfer.setData('application/x-colab-gui-paths', JSON.stringify(paths));
+      e.dataTransfer.setData('text/plain', paths.join('\n'));
+    } catch {
+      // Ignore restricted dataTransfer writes
+    }
+  };
+
+  const canDropRemoteOnDirectory = (paths: string[], targetDir: string) =>
+    paths.some((path) => {
+      if (path === targetDir) return false;
+      const parent = path.slice(0, path.lastIndexOf('/')) || '/content';
+      if (parent === targetDir) return false;
+      const source = rawRemoteEntries.find((item) => item.path === path);
+      if (source?.type === 'directory' && targetDir.startsWith(path + '/')) return false;
+      return true;
+    });
+
+  const handleRemoteDirDragOver = (e: React.DragEvent, entry: FileEntry) => {
+    if (entry.type !== 'directory' || !canDropRemoteOnDirectory(dragPathsRef.current, entry.path)) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    setRemoteDropTarget(entry.path);
+  };
+
+  const handleRemoteDirDrop = (e: React.DragEvent, entry: FileEntry) => {
+    if (entry.type !== 'directory') return;
+    let paths = dragPathsRef.current;
+    if (paths.length === 0) {
+      try {
+        const raw = e.dataTransfer.getData('application/x-colab-gui-paths');
+        if (raw) paths = JSON.parse(raw) as string[];
+      } catch {
+        paths = [];
+      }
+    }
+    if (!canDropRemoteOnDirectory(paths, entry.path)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragPathsRef.current = [];
+    setRemoteDropTarget(null);
+    if (paths.length === 0) return;
+    void moveFiles(paths, entry.path).then(() => {
+      setRemoteSelectedPaths(new Set());
+      setRemoteSelected(null);
+    });
+  };
+
   const uploadLocalEntry = async (entry: LocalFsEntry) => {
     if (entry.type !== 'file') {
       pushToast({ title: '暂仅支持上传单个文件', tone: 'warning' });
@@ -253,6 +423,16 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
       void uploadLocalEntry(localDragged);
       return;
     }
+    if (dragPathsRef.current.length > 0) {
+      const paths = [...dragPathsRef.current];
+      dragPathsRef.current = [];
+      setRemoteDropTarget(null);
+      void moveFiles(paths, remotePath).then(() => {
+        setRemoteSelectedPaths(new Set());
+        setRemoteSelected(null);
+      });
+      return;
+    }
     const raw = Array.from(e.dataTransfer.files);
     if (raw.length === 0) return;
     uploadFiles(
@@ -262,33 +442,27 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
     );
   };
 
-  const handleDownloadSelected = async () => {
-    if (!remoteSelected || remoteSelected.type !== 'file') {
-      pushToast({ title: '请先在右侧选择一个远端文件', tone: 'warning' });
-      return;
-    }
+  const downloadRemoteEntry = async (entry: FileEntry) => {
+    if (entry.type !== 'file') return;
+    setRemoteMenu(null);
     setTransferring(true);
     try {
       let bytes: Uint8Array;
       if (isLiveMode && apiClient && activeAccount && activeSession) {
-        const url = apiClient.buildDownloadUrl(
-          activeAccount.id,
-          activeSession.name,
-          remoteSelected.path,
-        );
+        const url = apiClient.buildDownloadUrl(activeAccount.id, activeSession.name, entry.path);
         const resp = await fetch(url);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         bytes = new Uint8Array(await resp.arrayBuffer());
       } else {
         bytes = new TextEncoder().encode(
-          `Demo download from ${activeSession?.name ?? 'runtime'}\nPath: ${remoteSelected.path}\n`,
+          `Demo download from ${activeSession?.name ?? 'runtime'}\nPath: ${entry.path}\n`,
         );
       }
 
       if (isDesktop && localPath) {
         const saved = await bridge.saveLocalFile({
           targetDir: localPath,
-          fileName: remoteSelected.name,
+          fileName: entry.name,
           bytes,
         });
         pushToast({ title: `已下载到本地`, detail: saved.path, tone: 'success' });
@@ -299,20 +473,28 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
         const url = URL.createObjectURL(new Blob([copy.buffer]));
         const a = document.createElement('a');
         a.href = url;
-        a.download = remoteSelected.name;
+        a.download = entry.name;
         a.click();
         URL.revokeObjectURL(url);
-        pushToast({ title: `已开始浏览器下载：${remoteSelected.name}`, tone: 'success' });
+        pushToast({ title: `已开始浏览器下载：${entry.name}`, tone: 'success' });
       }
     } catch (err) {
       pushToast({
-        title: `下载失败：${remoteSelected.name}`,
+        title: `下载失败：${entry.name}`,
         detail: err instanceof Error ? err.message : String(err),
         tone: 'error',
       });
     } finally {
       setTransferring(false);
     }
+  };
+
+  const handleDownloadSelected = async () => {
+    if (!remoteSelected || remoteSelected.type !== 'file') {
+      pushToast({ title: '请先在右侧选择一个远端文件', tone: 'warning' });
+      return;
+    }
+    await downloadRemoteEntry(remoteSelected);
   };
 
   const handleWebFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -621,7 +803,7 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
                     setRemotePath('/content');
                     setRemoteHistory(['/content']);
                     setRemoteHistIdx(0);
-                    setRemoteSelected(null);
+                    clearRemoteSelection();
                   }
                 }}
                 aria-label="选择远端会话"
@@ -635,6 +817,15 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
               </select>
             </div>
             <div className="flex shrink-0 items-center gap-1 text-text-secondary">
+              <button
+                type="button"
+                onClick={() => setCreatingFolder(true)}
+                title="新建目录"
+                aria-label="新建目录"
+                className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => webFileInputRef.current?.click()}
@@ -651,6 +842,26 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary disabled:opacity-35"
               >
                 <Download className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={selectedRemoteEntries.length === 0}
+                onClick={() =>
+                  void handleDeleteRemotePaths(selectedRemoteEntries.map((entry) => entry.path))
+                }
+                title={
+                  selectedRemoteEntries.length > 1
+                    ? `删除选中的 ${selectedRemoteEntries.length} 项`
+                    : '删除选中项'
+                }
+                aria-label={
+                  selectedRemoteEntries.length > 1
+                    ? `删除选中的 ${selectedRemoteEntries.length} 项`
+                    : '删除选中项'
+                }
+                className="flex h-7 w-7 items-center justify-center rounded text-danger hover:bg-danger-soft disabled:opacity-35"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -819,23 +1030,39 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
                 )}
                 {filteredRemote.map((entry) => {
                   const isDir = entry.type === 'directory';
-                  const isSel = remoteSelected?.path === entry.path;
+                  const isSel = remoteSelectedPaths.has(entry.path);
                   return (
                     <tr
                       key={entry.path}
-                      onClick={() => setRemoteSelected(entry)}
-                      onDoubleClick={() => {
-                        if (isDir) navigateRemote(entry.path);
-                        else if (activeAccount && activeSession) {
-                          setPreview({
-                            entry,
-                            accountId: activeAccount.id,
-                            sessionName: activeSession.name,
-                          });
+                      draggable={!entry.isDriveRoot}
+                      onDragStart={(e) => startDraggingRemoteEntry(e, entry)}
+                      onDragEnd={() => {
+                        dragPathsRef.current = [];
+                        setRemoteDropTarget(null);
+                      }}
+                      onDragOver={(e) => handleRemoteDirDragOver(e, entry)}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setRemoteDropTarget((prev) => (prev === entry.path ? null : prev));
                         }
                       }}
+                      onDrop={(e) => handleRemoteDirDrop(e, entry)}
+                      onClick={(e) => handleRemoteEntryClick(e, entry, filteredRemote)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        if (!remoteSelectedPaths.has(entry.path)) selectRemoteOnly(entry);
+                        setRemoteMenu({ x: e.clientX, y: e.clientY, entry });
+                      }}
+                      onDoubleClick={() => {
+                        if (isDir) navigateRemote(entry.path);
+                        else onOpenPreview(entry);
+                      }}
                       className={`h-9 cursor-pointer transition-colors ${
-                        isSel ? 'bg-amber-soft/80' : 'hover:bg-hover/65'
+                        remoteDropTarget === entry.path
+                          ? 'bg-amber-soft ring-1 ring-inset ring-amber-accent/70'
+                          : isSel
+                            ? 'bg-amber-soft/80'
+                            : 'hover:bg-hover/65'
                       } ${entry.name.startsWith('.') ? 'opacity-75' : ''}`}
                     >
                       <td className="overflow-hidden px-3 py-1">
@@ -874,24 +1101,101 @@ export function SftpWorkspace({ initialPreview, onClearInitialPreview }: SftpWor
           </div>
 
           <div className="flex h-7 shrink-0 items-center justify-between border-t border-[#252c38] bg-[#151920] px-3 font-mono text-[10.5px] text-text-muted">
-            <span>{filteredRemote.length} 个项目</span>
+            <span>
+              {filteredRemote.length} 个项目
+              {selectedRemoteEntries.length > 0
+                ? ` · 已选 ${selectedRemoteEntries.length} 项`
+                : ''}
+            </span>
             <span className="ml-2 truncate">{remotePath}</span>
           </div>
         </section>
       </div>
 
-      {/* Inline File Preview Drawer when a remote file is double-clicked or opened */}
-      {preview && (
-        <div className="flex w-[44vw] max-w-[640px] min-w-[320px] shrink-0 flex-col border-l border-[#252c38] bg-[#101318]">
-          <FilePreviewPanel
-            entry={preview.entry}
-            accountId={preview.accountId}
-            sessionName={preview.sessionName}
-            onClose={() => {
-              setPreview(null);
-              onClearInitialPreview?.();
-            }}
-          />
+      <NewFolderModal
+        open={creatingFolder}
+        parentPath={remotePath}
+        onClose={() => setCreatingFolder(false)}
+        onCreate={(dirName) => mkdir(remotePath, dirName)}
+      />
+
+      {remoteMenu && (
+        <div
+          data-sftp-context-menu
+          role="menu"
+          style={{
+            left: Math.min(window.innerWidth - 192, Math.max(8, remoteMenu.x)),
+            top: Math.min(window.innerHeight - 180, Math.max(8, remoteMenu.y)),
+          }}
+          className="colab-popover fixed z-50 w-44 rounded-lg border border-[#2e3746] bg-[#1b2029] p-1 shadow-2xl"
+        >
+          {remoteMenuTargets.length === 1 && remoteMenuTargets[0].type === 'file' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const entry = remoteMenuTargets[0];
+                setRemoteMenu(null);
+                onOpenPreview(entry);
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+            >
+              <Eye className="h-3.5 w-3.5 text-amber-accent" />
+              打开文件
+            </button>
+          )}
+          {remoteMenuTargets.length === 1 && remoteMenuTargets[0].type === 'directory' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const entry = remoteMenuTargets[0];
+                setRemoteMenu(null);
+                navigateRemote(entry.path);
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+            >
+              <Folder className="h-3.5 w-3.5 text-amber-accent" />
+              打开目录
+            </button>
+          )}
+          {remoteMenuTargets.length === 1 && remoteMenuTargets[0].type === 'file' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void downloadRemoteEntry(remoteMenuTargets[0])}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+            >
+              <Download className="h-3.5 w-3.5 text-teal-accent" />
+              下载文件
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => handleCopyRemotePath(remoteMenu.entry)}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+          >
+            <Copy className="h-3.5 w-3.5 text-text-secondary" />
+            复制路径
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={
+              remoteMenuTargets.length === 0 ||
+              remoteMenuTargets.every((entry) => entry.isDriveRoot)
+            }
+            onClick={() =>
+              void handleDeleteRemotePaths(remoteMenuTargets.map((entry) => entry.path))
+            }
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-danger transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {remoteMenuTargets.length > 1
+              ? `删除选中 (${remoteMenuTargets.length})`
+              : '删除'}
+          </button>
         </div>
       )}
     </div>

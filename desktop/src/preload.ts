@@ -41,6 +41,11 @@ contextBridge.exposeInMainWorld('colabDesktop', {
   },
   listLocalFonts: () => ipcRenderer.invoke('colab:list-local-fonts'),
   openSettingsWindow: () => ipcRenderer.invoke('colab:open-settings-window'),
+  openFileWindow: (opts: {
+    accountId: string;
+    sessionName: string;
+    entry: { name: string; path: string; type?: string; size?: number; modifiedAt?: string };
+  }) => ipcRenderer.invoke('colab:open-file-window', opts),
   notifySettingsUpdated: (nextSettings: unknown) =>
     ipcRenderer.invoke('colab:settings-updated', nextSettings),
   onSettingsUpdated: (callback: (nextSettings: unknown) => void) => {

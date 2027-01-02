@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Cpu, HardDrive, Loader2, Rocket } from 'lucide-react';
+import { AlertCircle, Cpu, HardDrive, Loader2, Power, Rocket } from 'lucide-react';
 import type { Accelerator, AppTemplate, DeploymentInfo, TemplateParam } from '../api/types';
+import { isSessionLimitError } from '../api/errors';
 import { ModalDialog } from '../components/ModalDialog';
 import { Select } from '../components/Select';
 import { useDemo } from '../demo/mockStore';
@@ -8,6 +9,7 @@ import { useDemo } from '../demo/mockStore';
 export interface NewSessionModalProps {
   open: boolean;
   defaultAccountId: string;
+  defaultTemplateId?: string;
   onClose: () => void;
   onDeploymentStarted?: (deployment: DeploymentInfo) => void;
 }
@@ -73,10 +75,11 @@ function formatError(err: unknown): string {
 export function NewSessionModal({
   open,
   defaultAccountId,
+  defaultTemplateId,
   onClose,
   onDeploymentStarted,
 }: NewSessionModalProps) {
-  const { accounts, templates, createSession, deployTemplate } = useDemo();
+  const { accounts, templates, createSession, deployTemplate, apiClient, stopSession, reloadLiveState } = useDemo();
   const fieldIdPrefix = useId();
   const [mode, setMode] = useState<CreationMode>('blank');
   const [accountId, setAccountId] = useState(defaultAccountId || accounts[0]?.id || '');
@@ -90,7 +93,11 @@ export function NewSessionModal({
   const [submitting, setSubmitting] = useState(false);
   const [submitLabel, setSubmitLabel] = useState('');
   const [createdSession, setCreatedSession] = useState<{ accountId: string; name: string } | null>(null);
+  const [limitPrompt, setLimitPrompt] = useState<{ accountId: string; selectedNames: string[] } | null>(null);
+  const [limitBusy, setLimitBusy] = useState(false);
+  const [limitError, setLimitError] = useState<string | null>(null);
   const submitAttemptRef = useRef(0);
+  const openedKeyRef = useRef('');
 
   const selectedTemplate = useMemo(() => {
     if (templates.length === 0) return undefined;
@@ -161,7 +168,22 @@ export function NewSessionModal({
   }, [open, accounts]);
 
   useEffect(() => {
+    if (!open) return;
+    if (defaultTemplateId && templates.length === 0) return;
+    const openKey = `${defaultAccountId}|${defaultTemplateId ?? ''}`;
+    if (openedKeyRef.current === openKey) return;
+    openedKeyRef.current = openKey;
+    if (!defaultTemplateId) return;
+    const target = templates.find((tpl) => tpl.id === defaultTemplateId) ?? templates[0];
+    if (target) {
+      setMode('template');
+      applyTemplateDefaults(target, false);
+    }
+  }, [open, defaultAccountId, defaultTemplateId, templates, applyTemplateDefaults]);
+
+  useEffect(() => {
     if (!open) {
+      openedKeyRef.current = '';
       submitAttemptRef.current += 1;
       setMode('blank');
       setName('');
@@ -174,6 +196,9 @@ export function NewSessionModal({
       setSubmitting(false);
       setSubmitLabel('');
       setCreatedSession(null);
+      setLimitPrompt(null);
+      setLimitBusy(false);
+      setLimitError(null);
     }
   }, [open]);
 
@@ -215,8 +240,19 @@ export function NewSessionModal({
     if (error) setError(null);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const promptSessionLimit = (targetAccountId: string) => {
+    const targetAccount = accounts.find((a) => a.id === targetAccountId);
+    const firstSession = targetAccount?.sessions[0]?.name;
+    setLimitPrompt({
+      accountId: targetAccountId,
+      selectedNames: firstSession ? [firstSession] : [],
+    });
+    setLimitError(null);
+    setError(null);
+    if (apiClient) void reloadLiveState();
+  };
+
+  const runSubmit = async () => {
     if (!accountId || submitting) return;
 
     if (mode === 'template') {
@@ -269,6 +305,8 @@ export function NewSessionModal({
       }
 
       setError(null);
+      setLimitPrompt(null);
+      setLimitError(null);
       setSubmitting(true);
       const attemptId = submitAttemptRef.current + 1;
       submitAttemptRef.current = attemptId;
@@ -284,7 +322,12 @@ export function NewSessionModal({
           try {
             session = await createSession(accountId, name, accelerator, highMem);
           } catch (err) {
-            if (!isStale()) setError(formatError(err));
+            if (isStale()) return;
+            if (isSessionLimitError(err)) {
+              promptSessionLimit(accountId);
+              return;
+            }
+            setError(formatError(err));
             return;
           }
           if (isStale()) return;
@@ -327,6 +370,8 @@ export function NewSessionModal({
     }
 
     setError(null);
+    setLimitPrompt(null);
+    setLimitError(null);
     setSubmitting(true);
     setSubmitLabel('正在申请会话…');
     const attemptId = submitAttemptRef.current + 1;
@@ -341,7 +386,12 @@ export function NewSessionModal({
       }
       onClose();
     } catch (err) {
-      if (!isStale()) setError(formatError(err));
+      if (isStale()) return;
+      if (isSessionLimitError(err)) {
+        promptSessionLimit(accountId);
+        return;
+      }
+      setError(formatError(err));
     } finally {
       if (!isStale()) {
         setSubmitting(false);
@@ -349,6 +399,70 @@ export function NewSessionModal({
       }
     }
   };
+
+  const confirmCloseAndRetry = async () => {
+    if (!limitPrompt || limitBusy) return;
+    if (limitPrompt.selectedNames.length === 0) {
+      setLimitError('请选择至少一个要关闭的已有会话。');
+      return;
+    }
+    const targetAccountId = limitPrompt.accountId;
+    const selectedNames = [...limitPrompt.selectedNames];
+    setLimitBusy(true);
+    setLimitError(null);
+    const failures: string[] = [];
+    try {
+      if (apiClient) {
+        const results = await Promise.allSettled(
+          selectedNames.map((sessionName) => apiClient.stopSession(targetAccountId, sessionName)),
+        );
+        results.forEach((result, index) => {
+          if (result.status === 'rejected') {
+            failures.push(`${selectedNames[index]}: ${formatError(result.reason)}`);
+          }
+        });
+        await reloadLiveState();
+      } else {
+        for (const sessionName of selectedNames) {
+          stopSession(targetAccountId, sessionName);
+        }
+      }
+    } catch (err) {
+      failures.push(formatError(err));
+    }
+    if (failures.length > 0) {
+      setLimitError(`关闭会话失败：${failures.join('；')}`);
+      setLimitBusy(false);
+      return;
+    }
+    setCreatedSession(null);
+    setLimitPrompt(null);
+    setLimitBusy(false);
+    setError(null);
+    await runSubmit();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runSubmit();
+  };
+
+  const toggleLimitSession = (sessionName: string) => {
+    setLimitPrompt((prev) => {
+      if (!prev) return prev;
+      const exists = prev.selectedNames.includes(sessionName);
+      return {
+        ...prev,
+        selectedNames: exists
+          ? prev.selectedNames.filter((item) => item !== sessionName)
+          : [...prev.selectedNames, sessionName],
+      };
+    });
+    setLimitError(null);
+  };
+
+  const limitAccount = limitPrompt ? accounts.find((a) => a.id === limitPrompt.accountId) : undefined;
+  const limitSessions = limitAccount?.sessions ?? [];
 
   return (
     <ModalDialog
@@ -459,6 +573,8 @@ export function NewSessionModal({
               onChange={(nextAccountId) => {
                 setAccountId(nextAccountId);
                 setCreatedSession(null);
+                setLimitPrompt(null);
+                setLimitError(null);
               }}
               options={accounts.map((a) => ({
                 value: a.id,
@@ -606,6 +722,102 @@ export function NewSessionModal({
           </div>
         )}
 
+        {limitPrompt && (
+          <div
+            role="alertdialog"
+            aria-label="会话已满"
+            className="space-y-3 rounded-md border border-amber-accent/40 bg-amber-soft px-3 py-3 text-xs"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-accent" />
+              <div className="min-w-0">
+                <div className="font-semibold text-text-primary">当前账号会话已满</div>
+                <div className="mt-0.5 leading-relaxed text-text-secondary">
+                  选择要关闭的已有会话，关闭后会自动继续创建新会话
+                  {name.trim() ? `「${name.trim()}」` : ''}。
+                </div>
+              </div>
+            </div>
+            {limitSessions.length > 0 ? (
+              <div className="space-y-1.5">
+                {limitSessions.map((session) => {
+                  const checked = limitPrompt.selectedNames.includes(session.name);
+                  return (
+                    <label
+                      key={session.name}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-md bg-canvas/70 px-2.5 py-2"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleLimitSession(session.name)}
+                          className="h-3.5 w-3.5 accent-amber-accent"
+                        />
+                        <span className="truncate font-mono text-text-primary">{session.name}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-text-secondary">
+                        <span className="rounded bg-raised px-1.5 py-0.5 font-mono">
+                          {session.accelerator}
+                        </span>
+                        {session.remoteOnly && (
+                          <span className="rounded bg-raised px-1.5 py-0.5">远端</span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-md bg-canvas/70 px-2.5 py-2 text-text-muted">
+                未找到该账号下的运行中会话。可刷新列表后重试，或取消后手动检查会话状态。
+              </div>
+            )}
+            {limitError && (
+              <div role="alert" className="rounded-md bg-red-500/10 px-2.5 py-2 text-red-400">
+                {limitError}
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              {apiClient && (
+                <button
+                  type="button"
+                  disabled={limitBusy}
+                  onClick={() => void reloadLiveState()}
+                  className="h-7 rounded-md px-2.5 text-[11px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
+                >
+                  刷新列表
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={limitBusy}
+                onClick={() => {
+                  setLimitPrompt(null);
+                  setLimitError(null);
+                }}
+                className="h-7 rounded-md px-2.5 text-[11px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={limitBusy || limitPrompt.selectedNames.length === 0}
+                onClick={() => void confirmCloseAndRetry()}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-amber-accent px-2.5 text-[11px] font-semibold text-[#111419] transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                {limitBusy ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Power className="h-3 w-3" />
+                )}
+                关闭选中并继续
+                {limitPrompt.selectedNames.length > 0 ? ` (${limitPrompt.selectedNames.length})` : ''}
+              </button>
+            </div>
+          </div>
+        )}
+
         {error && (
           <div
             role="alert"
@@ -619,7 +831,7 @@ export function NewSessionModal({
         <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
-            disabled={submitting}
+            disabled={submitting || limitBusy}
             onClick={onClose}
             className="h-8 rounded-md px-3 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
           >
@@ -627,7 +839,7 @@ export function NewSessionModal({
           </button>
           <button
             type="submit"
-            disabled={submitting || (mode === 'template' && !selectedTemplate)}
+            disabled={submitting || limitBusy || Boolean(limitPrompt) || (mode === 'template' && !selectedTemplate)}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-amber-accent px-3.5 text-xs font-semibold text-[#111419] transition-opacity hover:opacity-90 disabled:opacity-60"
           >
             {submitting ? (

@@ -292,6 +292,20 @@ export class ApiClient {
     );
   }
 
+  mkdir(accountId: string, sessionName: string, remotePath: string) {
+    return this.request<{ ok: boolean }>(
+      `/api/accounts/${encodeURIComponent(accountId)}/sessions/${encodeURIComponent(sessionName)}/files/mkdir`,
+      { method: 'POST', body: JSON.stringify({ path: remotePath }) },
+    );
+  }
+
+  moveFile(accountId: string, sessionName: string, remotePath: string, targetDir: string) {
+    return this.request<{ path: string }>(
+      `/api/accounts/${encodeURIComponent(accountId)}/sessions/${encodeURIComponent(sessionName)}/files/move`,
+      { method: 'POST', body: JSON.stringify({ path: remotePath, targetDir }) },
+    );
+  }
+
   listBrowserProfiles() {
     return this.request<BrowserProfile[]>('/api/browser-import/profiles');
   }

@@ -88,7 +88,7 @@ function findSessionDeployment(
 
 interface VaultsViewProps {
   onOpenAddAccount: () => void;
-  onOpenNewSession: (accountId: string) => void;
+  onOpenNewSession: (accountId: string, templateId?: string) => void;
   onOpenSession: (accountId: string, sessionName: string) => void;
   onOpenDeployLog: (deploy: DeploymentInfo) => void;
   onOpenSettings: () => void;
@@ -746,7 +746,7 @@ export function VaultsView({
                       <div className="mt-auto flex justify-end">
                         <button
                           type="button"
-                          onClick={() => onOpenNewSession(accounts[0]?.id ?? '')}
+                          onClick={() => onOpenNewSession(accounts[0]?.id ?? '', tpl.id)}
                           className="rounded-lg bg-amber-accent px-3 py-1.5 font-semibold text-[#111419] hover:opacity-90"
                         >
                           新建会话并部署

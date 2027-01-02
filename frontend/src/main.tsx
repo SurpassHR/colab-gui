@@ -2,15 +2,21 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { TooltipLayer } from './components/TooltipLayer';
+import { FileWindow } from './pages/FileWindow';
 import { SettingsWindow } from './pages/SettingsWindow';
 import './index.css';
 
-const isSettingsWindow =
-  new URLSearchParams(window.location.search).get('window') === 'settings';
+const windowKind = new URLSearchParams(window.location.search).get('window');
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {isSettingsWindow ? <SettingsWindow /> : <App />}
+    {windowKind === 'settings' ? (
+      <SettingsWindow />
+    ) : windowKind === 'file' ? (
+      <FileWindow />
+    ) : (
+      <App />
+    )}
     <TooltipLayer />
   </StrictMode>,
 );

@@ -47,7 +47,7 @@ interface SessionWorkspaceProps {
   onExpandSftp: () => void;
   onOpenPreview: (entry: FileEntry) => void;
   onOpenDeployLog: (deploy: DeploymentInfo) => void;
-  onOpenNewSession: (accountId: string) => void;
+  onOpenNewSession: (accountId: string, templateId?: string) => void;
 }
 
 export function SessionWorkspace({

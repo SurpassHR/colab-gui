@@ -1,5 +1,5 @@
 import type { BackendConfig, BrowserCookie } from '../api/client';
-import type { UpdateCheckResult, UpdateStatus } from '../api/types';
+import type { FileEntry, UpdateCheckResult, UpdateStatus } from '../api/types';
 
 export interface AuthWindowResult {
   completed: boolean;
@@ -53,6 +53,11 @@ export interface PlatformBridge {
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
   listLocalFonts: () => Promise<string[]>;
   openSettingsWindow: () => Promise<boolean>;
+  openFileWindow: (opts: {
+    accountId: string;
+    sessionName: string;
+    entry: FileEntry;
+  }) => Promise<boolean>;
   notifySettingsUpdated: (nextSettings: Record<string, unknown>) => Promise<void>;
   onSettingsUpdated: (callback: (nextSettings: Record<string, unknown>) => void) => () => void;
   getAppVersion: () => Promise<string>;
@@ -101,6 +106,11 @@ declare global {
       onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
       listLocalFonts?: () => Promise<string[]>;
       openSettingsWindow?: () => Promise<boolean>;
+      openFileWindow?: (opts: {
+        accountId: string;
+        sessionName: string;
+        entry: FileEntry;
+      }) => Promise<boolean>;
       notifySettingsUpdated?: (nextSettings: Record<string, unknown>) => Promise<boolean>;
       onSettingsUpdated?: (callback: (nextSettings: Record<string, unknown>) => void) => () => void;
       getAppVersion: () => Promise<string>;
@@ -175,6 +185,23 @@ const browserFallbackBridge: PlatformBridge = {
   async openSettingsWindow() {
     return false;
   },
+  async openFileWindow({ accountId, sessionName, entry }) {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    params.set('window', 'file');
+    params.set('accountId', accountId);
+    params.set('sessionName', sessionName);
+    params.set('path', entry.path);
+    params.set('name', entry.name);
+    if (entry.size !== undefined) params.set('size', String(entry.size));
+    if (entry.modifiedAt) params.set('modifiedAt', entry.modifiedAt);
+    const opened = window.open(
+      `${window.location.pathname}?${params.toString()}`,
+      '_blank',
+      'width=1100,height=800',
+    );
+    return Boolean(opened);
+  },
   async notifySettingsUpdated() {},
   onSettingsUpdated() {
     return () => {};
@@ -241,6 +268,8 @@ export function getPlatformBridge(): PlatformBridge {
         typeof d.listLocalFonts === 'function' ? d.listLocalFonts() : [],
       openSettingsWindow: async () =>
         typeof d.openSettingsWindow === 'function' ? d.openSettingsWindow() : false,
+      openFileWindow: async (opts) =>
+        typeof d.openFileWindow === 'function' ? d.openFileWindow(opts) : false,
       notifySettingsUpdated: async (nextSettings) => {
         if (typeof d.notifySettingsUpdated === 'function') {
           await d.notifySettingsUpdated(nextSettings);

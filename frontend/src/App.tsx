@@ -69,6 +69,7 @@ function Workbench() {
     accounts,
     activeAccount,
     activeSession,
+    deployments,
     telemetry,
     toasts,
     settings,
@@ -90,20 +91,24 @@ function Workbench() {
   );
   const openDeployTabsRef = useRef(openDeployTabs);
   openDeployTabsRef.current = openDeployTabs;
+  const [lastClosedDeploy, setLastClosedDeploy] = useState<{
+    deployId: string;
+    title: string;
+  } | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(initialShell.drawerOpen);
   const [drawerTab, setDrawerTab] = useState<DrawerTabId>(initialShell.drawerTab);
   const [drawerSide, setDrawerSide] = useState<'left' | 'right'>(initialShell.drawerSide);
   const [drawerWidth, setDrawerWidth] = useState<number>(initialShell.drawerWidth);
   const [sessionsRailOpen, setSessionsRailOpen] = useState<boolean>(initialShell.sessionsRailOpen);
 
-  const [sftpPreview, setSftpPreview] = useState<{
-    entry: FileEntry;
-    accountId: string;
-    sessionName: string;
-  } | null>(null);
-
   const [addAccountOpen, setAddAccountOpen] = useState(false);
-  const [newSessionAccountId, setNewSessionAccountId] = useState<string | null>(null);
+  const [newSessionRequest, setNewSessionRequest] = useState<{
+    accountId: string;
+    templateId?: string;
+  } | null>(null);
+  const openNewSession = useCallback((accountId: string, templateId?: string) => {
+    setNewSessionRequest(templateId ? { accountId, templateId } : { accountId });
+  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mcpWizardOpen, setMcpWizardOpen] = useState(false);
   const [quitConfirmOpen, setQuitConfirmOpen] = useState(false);
@@ -145,6 +150,7 @@ function Workbench() {
 
   const openDeployLogTab = useCallback((deploy: DeploymentInfo) => {
     const title = `部署 · ${deploy.templateName}`;
+    setLastClosedDeploy(null);
     setOpenDeployTabs((prev) =>
       prev.some((t) => t.deployId === deploy.deployId)
         ? prev
@@ -154,6 +160,8 @@ function Workbench() {
   }, []);
 
   const closeDeployTab = useCallback((deployId: string) => {
+    const closing = openDeployTabsRef.current.find((t) => t.deployId === deployId);
+    if (closing) setLastClosedDeploy(closing);
     const next = openDeployTabsRef.current.filter((t) => t.deployId !== deployId);
     setOpenDeployTabs(next);
     const cur = activeTabRef.current;
@@ -163,17 +171,24 @@ function Workbench() {
     }
   }, []);
 
+  const reopenDeployLog = useCallback(() => {
+    if (lastClosedDeploy) {
+      const closed = deployments.find((d) => d.deployId === lastClosedDeploy.deployId);
+      if (closed) {
+        openDeployLogTab(closed);
+        return;
+      }
+    }
+    const latest = [...deployments].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    if (latest) openDeployLogTab(latest);
+  }, [deployments, lastClosedDeploy, openDeployLogTab]);
+
   const openFilePreview = useCallback(
-    (entry: FileEntry) => {
-      if (!activeAccount || !activeSession) return;
-      setSftpPreview({
-        entry,
-        accountId: activeAccount.id,
-        sessionName: activeSession.name,
-      });
-      setActiveTab({ kind: 'sftp' });
+    (accountId: string, sessionName: string, entry: FileEntry) => {
+      if (!accountId || !sessionName) return;
+      void getPlatformBridge().openFileWindow({ accountId, sessionName, entry });
     },
-    [activeAccount, activeSession],
+    [],
   );
 
   const hasRunningSessions = accounts.some((account) => account.sessions.length > 0);
@@ -284,7 +299,8 @@ function Workbench() {
         onSelectTab={setActiveTab}
         onCloseSessionTab={closeSessionTab}
         onCloseDeployTab={closeDeployTab}
-        onOpenNewSession={() => setNewSessionAccountId(accounts[0]?.id ?? '')}
+        onOpenNewSession={() => openNewSession(accounts[0]?.id ?? '')}
+        onOpenDeployLog={reopenDeployLog}
         onOpenSettings={handleOpenSettings}
         onOpenMcpWizard={() => setMcpWizardOpen(true)}
       />
@@ -303,14 +319,14 @@ function Workbench() {
             activeAccountId={activeTab.kind === 'session' ? activeTab.accountId : undefined}
             activeSessionName={activeTab.kind === 'session' ? activeTab.sessionName : undefined}
             onSelectSession={openSessionTab}
-            onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
+            onOpenNewSession={(accountId) => openNewSession(accountId)}
             onCollapse={() => setSessionsRailOpen(false)}
           />
         </div>
         {activeTab.kind === 'vaults' && (
           <VaultsView
             onOpenAddAccount={() => setAddAccountOpen(true)}
-            onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
+            onOpenNewSession={(accountId, templateId) => openNewSession(accountId, templateId)}
             onOpenSession={openSessionTab}
             onOpenDeployLog={openDeployLogTab}
             onOpenSettings={handleOpenSettings}
@@ -320,8 +336,11 @@ function Workbench() {
 
         {activeTab.kind === 'sftp' && (
           <SftpWorkspace
-            initialPreview={sftpPreview}
-            onClearInitialPreview={() => setSftpPreview(null)}
+            onOpenPreview={(entry) => {
+              if (activeAccount && activeSession) {
+                openFilePreview(activeAccount.id, activeSession.name, entry);
+              }
+            }}
           />
         )}
 
@@ -346,9 +365,9 @@ function Workbench() {
                 onDrawerWidthChange={setDrawerWidth}
                 onToggleDrawerSide={() => setDrawerSide((s) => (s === 'left' ? 'right' : 'left'))}
                 onExpandSftp={() => setActiveTab({ kind: 'sftp' })}
-                onOpenPreview={openFilePreview}
+                onOpenPreview={(entry) => openFilePreview(tab.accountId, tab.sessionName, entry)}
                 onOpenDeployLog={openDeployLogTab}
-                onOpenNewSession={(accountId) => setNewSessionAccountId(accountId)}
+                onOpenNewSession={(accountId, templateId) => openNewSession(accountId, templateId)}
               />
             </div>
           );
@@ -369,9 +388,10 @@ function Workbench() {
       <AddAccountModal open={addAccountOpen} onClose={() => setAddAccountOpen(false)} />
       <DriveMountModal />
       <NewSessionModal
-        open={Boolean(newSessionAccountId)}
-        defaultAccountId={newSessionAccountId ?? ''}
-        onClose={() => setNewSessionAccountId(null)}
+        open={Boolean(newSessionRequest)}
+        defaultAccountId={newSessionRequest?.accountId ?? ''}
+        defaultTemplateId={newSessionRequest?.templateId}
+        onClose={() => setNewSessionRequest(null)}
         onDeploymentStarted={openDeployLogTab}
       />
       <SettingsModal

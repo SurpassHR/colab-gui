@@ -17,6 +17,7 @@ describe('TopTabBar', () => {
           onCloseSessionTab={() => {}}
           onCloseDeployTab={() => {}}
           onOpenNewSession={() => {}}
+          onOpenDeployLog={() => {}}
           onOpenSettings={() => {}}
           onOpenMcpWizard={() => {}}
         />
@@ -49,6 +50,7 @@ describe('TopTabBar', () => {
           onCloseSessionTab={onCloseSessionTab}
           onCloseDeployTab={() => {}}
           onOpenNewSession={() => {}}
+          onOpenDeployLog={() => {}}
           onOpenSettings={() => {}}
           onOpenMcpWizard={onOpenMcpWizard}
         />

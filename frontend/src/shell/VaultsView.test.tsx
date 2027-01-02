@@ -36,6 +36,27 @@ describe('VaultsView', () => {
     expect(onOpenSession).toHaveBeenCalledWith('acc-alice', 'train-a100');
   });
 
+  test('passes template id when opening a new session from a template card', () => {
+    const onOpenNewSession = vi.fn();
+    render(
+      <DemoProvider>
+        <VaultsView
+          onOpenAddAccount={() => {}}
+          onOpenNewSession={onOpenNewSession}
+          onOpenSession={() => {}}
+          onOpenDeployLog={() => {}}
+          onOpenSettings={() => {}}
+          onOpenMcpWizard={() => {}}
+        />
+      </DemoProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /应用模板/ }));
+    const card = screen.getByText('ComfyUI').closest('.rounded-xl') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: '新建会话并部署' }));
+    expect(onOpenNewSession).toHaveBeenCalledWith('acc-alice', 'comfyui');
+  });
+
   test('switches between vault navigation sections', () => {
     render(
       <DemoProvider>

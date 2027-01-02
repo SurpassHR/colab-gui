@@ -287,6 +287,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/files/upload", s.handleUploadFile)
 	mux.HandleFunc("GET /api/accounts/{id}/sessions/{name}/files/download", s.handleDownloadFile)
 	mux.HandleFunc("DELETE /api/accounts/{id}/sessions/{name}/files", s.handleDeleteFile)
+	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/files/mkdir", s.handleMkdir)
+	mux.HandleFunc("POST /api/accounts/{id}/sessions/{name}/files/move", s.handleMoveFile)
 
 	// Templates & Deployments
 	mux.HandleFunc("GET /api/templates/schema", s.handleGetTemplateSchema)
@@ -802,6 +804,46 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.files.Mkdir(r.Context(), r.PathValue("id"), r.PathValue("name"), req.Path); err != nil {
+		if errors.Is(err, files.ErrInvalidPath) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleMoveFile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path      string `json:"path"`
+		TargetDir string `json:"targetDir"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	target, err := s.files.Move(r.Context(), r.PathValue("id"), r.PathValue("name"), req.Path, req.TargetDir)
+	if err != nil {
+		if errors.Is(err, files.ErrInvalidPath) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"path": target})
 }
 
 func (s *Server) handleTelemetryWS(w http.ResponseWriter, r *http.Request) {

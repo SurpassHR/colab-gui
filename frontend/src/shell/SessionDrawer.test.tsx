@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DemoProvider } from '../demo/mockStore';
 import { extractPromptCwd, parseOsc7Path } from '../panels/TerminalPanel';
 import { SessionDrawer } from './SessionDrawer';
@@ -86,6 +86,53 @@ describe('SessionDrawer', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '树形视图' }));
     expect(screen.getByText('drive')).toBeTruthy();
+  });
+
+  test('supports multi-select delete and right-click context menu', async () => {
+    const onOpenPreview = vi.fn();
+    render(
+      <DemoProvider>
+        <SessionDrawer
+          accountId="acc-alice"
+          sessionName="train-a100"
+          activeTab="files"
+          side="left"
+          width={392}
+          splitMode="none"
+          onWidthChange={() => {}}
+          onTabChange={() => {}}
+          onToggleSide={() => {}}
+          onSelectSplitMode={() => {}}
+          onClose={() => {}}
+          onExpandSftp={() => {}}
+          onOpenPreview={onOpenPreview}
+          onOpenDeployLog={() => {}}
+          onOpenNewSession={() => {}}
+        />
+      </DemoProvider>,
+    );
+
+    fireEvent.doubleClick(screen.getByText('workspace'));
+    await waitFor(() => expect(screen.getByText('train.py')).toBeTruthy());
+
+    fireEvent.click(screen.getByText('train.py'));
+    expect(onOpenPreview).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '删除选中 (1)' })).toBeTruthy();
+
+    fireEvent.click(screen.getByText('eval.py'), { ctrlKey: true });
+    expect(screen.getByRole('button', { name: '删除选中 (2)' })).toBeTruthy();
+
+    fireEvent.doubleClick(screen.getByText('train.py'));
+    expect(onOpenPreview).toHaveBeenCalledWith(expect.objectContaining({ path: '/content/workspace/train.py' }));
+
+    fireEvent.contextMenu(screen.getByText('train.py'), { clientX: 40, clientY: 40 });
+    expect(screen.getByRole('menuitem', { name: '复制路径' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: '删除选中 (2)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '删除选中 (2)' }));
+    await waitFor(() => {
+      expect(screen.queryByText('train.py')).toBeNull();
+      expect(screen.queryByText('eval.py')).toBeNull();
+    });
   });
 
   test('renders notes scratchpad and saves changes to localStorage', () => {

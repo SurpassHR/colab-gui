@@ -7,11 +7,13 @@ import {
   Clock,
   Columns2,
   Copy,
+  Download,
   Eye,
   EyeOff,
   FileText,
   Folder,
   FolderDown,
+  FolderPlus,
   Globe,
   Home,
   List,
@@ -22,6 +24,7 @@ import {
   Rows2,
   Search,
   Terminal,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -30,6 +33,7 @@ import { useDemo } from '../demo/mockStore';
 import { PortsPanel } from '../panels/PortsPanel';
 import { TelemetryPanel } from '../panels/TelemetryPanel';
 import { DEPLOY_STATUS_LABELS, isTerminalDeploymentStatus } from '../panels/DeployLogPanel';
+import { NewFolderModal } from '../modals/NewFolderModal';
 import { FileTypeBadge, findDirEntries, formatBytes, getFileTypeMeta } from './fileMeta';
 
 export type DrawerTabId = 'files' | 'ports' | 'deploy' | 'history' | 'monitor' | 'notes';
@@ -54,7 +58,7 @@ interface SessionDrawerProps {
   externalPath?: { path: string; seq: number } | null;
   onOpenPreview: (entry: FileEntry) => void;
   onOpenDeployLog: (deploy: DeploymentInfo) => void;
-  onOpenNewSession: (accountId: string) => void;
+  onOpenNewSession: (accountId: string, templateId?: string) => void;
 }
 
 export function SessionDrawer({
@@ -80,12 +84,18 @@ export function SessionDrawer({
 }: SessionDrawerProps) {
   const {
     isLiveMode,
+    apiClient,
+    activeAccount,
+    activeSession,
     fileTree,
     deployments,
     templates,
     telemetry,
     loadDir,
     uploadFiles,
+    deleteFiles,
+    mkdir,
+    moveFiles,
     refreshFiles,
     pushToast,
   } = useDemo();
@@ -95,7 +105,16 @@ export function SessionDrawer({
   const [histIdx, setHistIdx] = useState(0);
   const histIdxRef = useRef(0);
   histIdxRef.current = histIdx;
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+  const selectionAnchorRef = useRef<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    entry: FileEntry;
+  } | null>(null);
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
+  const dragPathsRef = useRef<string[]>([]);
   const [viewMode, setViewMode] = useState<'list' | 'tree'>('list');
   const [showHidden, setShowHidden] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -137,11 +156,37 @@ export function SessionDrawer({
     setCurrentPath('/content');
     setHistory(['/content']);
     setHistIdx(0);
-    setSelectedPath(null);
+    setSelectedPaths(new Set());
+    selectionAnchorRef.current = null;
+    setContextMenu(null);
+    dragPathsRef.current = [];
+    setDropTargetPath(null);
   }, [accountId, sessionName]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const closeOnPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest('[data-drawer-context-menu]')) return;
+      setContextMenu(null);
+    };
+    const closeOnKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    document.addEventListener('pointerdown', closeOnPointerDown, true);
+    document.addEventListener('keydown', closeOnKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnPointerDown, true);
+      document.removeEventListener('keydown', closeOnKeyDown);
+    };
+  }, [contextMenu]);
 
   const navigateTo = (nextPath: string) => {
     setCurrentPath(nextPath);
+    setSelectedPaths(new Set());
+    selectionAnchorRef.current = null;
+    setContextMenu(null);
+    dragPathsRef.current = [];
+    setDropTargetPath(null);
     const idx = histIdxRef.current;
     setHistory((prev) => {
       const sliced = prev.slice(0, idx + 1);
@@ -196,6 +241,13 @@ export function SessionDrawer({
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
+    setDropTargetPath(null);
+    if (dragPathsRef.current.length > 0) {
+      const paths = [...dragPathsRef.current];
+      dragPathsRef.current = [];
+      void moveFiles(paths, currentPath).then(() => setSelectedPaths(new Set()));
+      return;
+    }
     const raw = Array.from(e.dataTransfer.files);
     if (raw.length === 0) return;
     uploadFiles(
@@ -237,6 +289,196 @@ export function SessionDrawer({
       return sortAsc ? cmp : -cmp;
     });
   }, [rawEntries, showHidden, searchQuery, sortBy, sortAsc]);
+
+  const allVisibleTreeEntries = useMemo(() => {
+    const out: FileEntry[] = [];
+    const walk = (entries: FileEntry[]) => {
+      for (const entry of entries) {
+        if (!showHidden && entry.name.startsWith('.')) continue;
+        out.push(entry);
+        if (entry.type === 'directory' && entry.children) walk(entry.children);
+      }
+    };
+    walk(fileTree);
+    return out;
+  }, [fileTree, showHidden]);
+
+  const selectedEntries = useMemo(
+    () => allVisibleTreeEntries.filter((entry) => selectedPaths.has(entry.path)),
+    [allVisibleTreeEntries, selectedPaths],
+  );
+
+  const toggleSelectPath = (path: string) => {
+    setSelectedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const selectOnlyPath = (path: string) => {
+    setSelectedPaths(new Set([path]));
+    selectionAnchorRef.current = path;
+  };
+
+  const handleEntrySelectionClick = (
+    e: React.MouseEvent,
+    entry: FileEntry,
+    orderedEntries: FileEntry[],
+  ) => {
+    if (e.shiftKey) {
+      const anchor = selectionAnchorRef.current;
+      const paths = orderedEntries.map((item) => item.path);
+      const anchorIdx = anchor ? paths.indexOf(anchor) : -1;
+      const targetIdx = paths.indexOf(entry.path);
+      if (anchorIdx >= 0 && targetIdx >= 0) {
+        const start = Math.min(anchorIdx, targetIdx);
+        const end = Math.max(anchorIdx, targetIdx);
+        const range = paths.slice(start, end + 1);
+        setSelectedPaths((prev) => (e.metaKey || e.ctrlKey ? new Set([...prev, ...range]) : new Set(range)));
+        return;
+      }
+    }
+    if (e.metaKey || e.ctrlKey) {
+      toggleSelectPath(entry.path);
+      selectionAnchorRef.current = entry.path;
+      return;
+    }
+    selectOnlyPath(entry.path);
+  };
+
+  const handleDeletePaths = (paths: string[]) => {
+    const eligible = paths.filter((path) => {
+      if (path === '/content' || path === '/content/drive') return false;
+      const entry = allVisibleTreeEntries.find((item) => item.path === path);
+      return !entry?.isDriveRoot;
+    });
+    setContextMenu(null);
+    if (eligible.length === 0) return;
+    void deleteFiles(eligible).then(() => {
+      setSelectedPaths((prev) => {
+        const next = new Set(prev);
+        for (const path of eligible) next.delete(path);
+        return next;
+      });
+    });
+  };
+
+  const handleDownloadEntry = (entry: FileEntry) => {
+    setContextMenu(null);
+    if (entry.type !== 'file') {
+      pushToast({ title: '暂不支持下载目录', detail: entry.path, tone: 'warning' });
+      return;
+    }
+    if (isLiveMode && apiClient && activeAccount && activeSession) {
+      const url = apiClient.buildDownloadUrl(activeAccount.id, activeSession.name, entry.path);
+      void fetch(url)
+        .then(async (resp) => {
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const blob = await resp.blob();
+          const objUrl = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = objUrl;
+          a.download = entry.name;
+          a.click();
+          URL.revokeObjectURL(objUrl);
+          pushToast({ title: `开始下载 ${entry.name}`, detail: entry.path, tone: 'success' });
+        })
+        .catch((err) => {
+          pushToast({ title: `下载失败：${entry.name}`, detail: String(err), tone: 'error' });
+        });
+      return;
+    }
+    const content = `Mock download from Colab session ${activeSession?.name ?? 'runtime'}\nPath: ${entry.path}\n`;
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = entry.name;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast({ title: `开始下载 ${entry.name}`, detail: entry.path, tone: 'success' });
+  };
+
+  const handleCopyEntryPath = (entry: FileEntry) => {
+    void navigator.clipboard?.writeText(entry.path).catch(() => {});
+    pushToast({ title: '已复制远端路径', detail: entry.path, tone: 'info' });
+    setContextMenu(null);
+  };
+
+  const openContextMenu = (entry: FileEntry, clientX: number, clientY: number) => {
+    if (!selectedPaths.has(entry.path)) selectOnlyPath(entry.path);
+    setContextMenu({ x: clientX, y: clientY, entry });
+  };
+
+  const startDraggingEntry = (e: React.DragEvent, entry: FileEntry) => {
+    if (entry.isDriveRoot || entry.path === '/content' || entry.path === '/content/drive') {
+      e.preventDefault();
+      return;
+    }
+    const entries = selectedPaths.has(entry.path) && selectedEntries.length > 0 ? selectedEntries : [entry];
+    const paths = entries
+      .filter((item) => !item.isDriveRoot && item.path !== '/content' && item.path !== '/content/drive')
+      .map((item) => item.path);
+    dragPathsRef.current = paths;
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      e.dataTransfer.setData('application/x-colab-gui-paths', JSON.stringify(paths));
+      e.dataTransfer.setData('text/plain', paths.join('\n'));
+    } catch {
+      // Ignore restricted dataTransfer writes
+    }
+  };
+
+  const canDropOnDirectory = (paths: string[], targetDir: string) =>
+    paths.some((path) => {
+      if (path === targetDir) return false;
+      const parent = path.slice(0, path.lastIndexOf('/')) || '/content';
+      if (parent === targetDir) return false;
+      const source = allVisibleTreeEntries.find((item) => item.path === path);
+      if (source?.type === 'directory' && targetDir.startsWith(path + '/')) return false;
+      return true;
+    });
+
+  const handleDirectoryDragOver = (e: React.DragEvent, entry: FileEntry) => {
+    const paths = dragPathsRef.current;
+    if (!entry.children && entry.type === 'directory' && !canDropOnDirectory(paths, entry.path)) {
+      return;
+    }
+    if (entry.type !== 'directory' || !canDropOnDirectory(paths, entry.path)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    setDropTargetPath(entry.path);
+  };
+
+  const handleDirectoryDrop = (e: React.DragEvent, entry: FileEntry) => {
+    if (entry.type !== 'directory') return;
+    let paths = dragPathsRef.current;
+    if (paths.length === 0) {
+      try {
+        const raw = e.dataTransfer.getData('application/x-colab-gui-paths');
+        if (raw) paths = JSON.parse(raw) as string[];
+      } catch {
+        paths = [];
+      }
+    }
+    if (!canDropOnDirectory(paths, entry.path)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragPathsRef.current = [];
+    setDropTargetPath(null);
+    if (paths.length === 0) return;
+    void moveFiles(paths, entry.path).then(() => setSelectedPaths(new Set()));
+  };
+
+  const contextTargets =
+    contextMenu && selectedPaths.has(contextMenu.entry.path)
+      ? selectedEntries
+      : contextMenu
+        ? [contextMenu.entry]
+        : [];
 
   const toggleSort = (col: 'name' | 'mtime' | 'size' | 'type') => {
     if (sortBy === col) setSortAsc((v) => !v);
@@ -284,18 +526,39 @@ export function SessionDrawer({
       .filter((e) => showHidden || !e.name.startsWith('.'))
       .map((entry) => {
         const isDir = entry.type === 'directory';
-        const isSelected = selectedPath === entry.path;
+        const isSelected = selectedPaths.has(entry.path);
         return (
           <div key={entry.path}>
             <div
-              onClick={() => {
-                setSelectedPath(entry.path);
+              draggable={!entry.isDriveRoot}
+              onDragStart={(e) => startDraggingEntry(e, entry)}
+              onDragEnd={() => {
+                dragPathsRef.current = [];
+                setDropTargetPath(null);
+              }}
+              onDragOver={(e) => handleDirectoryDragOver(e, entry)}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setDropTargetPath((prev) => (prev === entry.path ? null : prev));
+                }
+              }}
+              onDrop={(e) => handleDirectoryDrop(e, entry)}
+              onClick={(e) => handleEntrySelectionClick(e, entry, allVisibleTreeEntries)}
+              onDoubleClick={() => {
                 if (isDir) navigateTo(entry.path);
                 else onOpenPreview(entry);
               }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openContextMenu(entry, e.clientX, e.clientY);
+              }}
               style={{ paddingLeft: `${depth * 14 + 8}px` }}
               className={`flex cursor-pointer items-center justify-between gap-2 rounded-md py-1.5 pr-2 text-xs transition-colors ${
-                isSelected ? 'bg-amber-soft text-text-primary' : 'text-text-primary hover:bg-hover/70'
+                dropTargetPath === entry.path
+                  ? 'bg-amber-soft ring-1 ring-amber-accent/70 text-text-primary'
+                  : isSelected
+                    ? 'bg-amber-soft text-text-primary'
+                    : 'text-text-primary hover:bg-hover/70'
               }`}
             >
               <span className="flex min-w-0 items-center gap-2">
@@ -570,6 +833,26 @@ export function SessionDrawer({
               </button>
               <button
                 type="button"
+                onClick={() => setCreatingFolder(true)}
+                title="新建目录"
+                aria-label="新建目录"
+                className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </button>
+              {selectedEntries.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleDeletePaths(selectedEntries.map((entry) => entry.path))}
+                  title={`删除选中 (${selectedEntries.length})`}
+                  aria-label={`删除选中 (${selectedEntries.length})`}
+                  className="flex h-7 w-7 items-center justify-center rounded text-danger hover:bg-danger-soft"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="上传文件到当前目录"
                 aria-label="上传文件到当前目录"
@@ -708,17 +991,38 @@ export function SessionDrawer({
                   {sortedEntries.map((entry) => {
                     const isDir = entry.type === 'directory';
                     const meta = getFileTypeMeta(entry.name, isDir, entry.isDriveRoot);
-                    const isSelected = selectedPath === entry.path;
+                    const isSelected = selectedPaths.has(entry.path);
                     return (
                       <tr
                         key={entry.path}
-                        onClick={() => {
-                          setSelectedPath(entry.path);
+                        draggable={!entry.isDriveRoot}
+                        onDragStart={(e) => startDraggingEntry(e, entry)}
+                        onDragEnd={() => {
+                          dragPathsRef.current = [];
+                          setDropTargetPath(null);
+                        }}
+                        onDragOver={(e) => handleDirectoryDragOver(e, entry)}
+                        onDragLeave={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                            setDropTargetPath((prev) => (prev === entry.path ? null : prev));
+                          }
+                        }}
+                        onDrop={(e) => handleDirectoryDrop(e, entry)}
+                        onClick={(e) => handleEntrySelectionClick(e, entry, sortedEntries)}
+                        onDoubleClick={() => {
                           if (isDir) navigateTo(entry.path);
                           else onOpenPreview(entry);
                         }}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          openContextMenu(entry, e.clientX, e.clientY);
+                        }}
                         className={`h-9 cursor-pointer transition-colors ${
-                          isSelected ? 'bg-amber-soft/80' : 'hover:bg-hover/65'
+                          dropTargetPath === entry.path
+                            ? 'bg-amber-soft ring-1 ring-inset ring-amber-accent/70'
+                            : isSelected
+                              ? 'bg-amber-soft/80'
+                              : 'hover:bg-hover/65'
                         } ${entry.name.startsWith('.') ? 'opacity-75' : ''}`}
                       >
                         <td className="overflow-hidden px-2.5 py-1">
@@ -757,7 +1061,10 @@ export function SessionDrawer({
           </div>
 
           <div className="flex h-7 shrink-0 items-center justify-between border-t border-[#252c38] bg-[#151920] px-2.5 font-mono text-[10.5px] text-text-muted">
-            <span>{sortedEntries.length} 个项目</span>
+            <span>
+              {sortedEntries.length} 个项目
+              {selectedEntries.length > 0 ? ` · 已选 ${selectedEntries.length} 项` : ''}
+            </span>
             <span className="ml-2 truncate">{currentPath}</span>
           </div>
         </>
@@ -793,7 +1100,7 @@ export function SessionDrawer({
               )}
               <button
                 type="button"
-                onClick={() => onOpenNewSession(accountId)}
+                onClick={() => onOpenNewSession(accountId, tpl.id)}
                 className="h-7 w-full rounded-md bg-amber-soft font-medium text-amber-accent hover:bg-amber-accent/25"
               >
                 新建会话并部署
@@ -871,6 +1178,89 @@ export function SessionDrawer({
             placeholder="记录训练参数、路径或常用命令…"
             className="flex-1 resize-none rounded-lg bg-canvas p-2.5 font-mono text-xs leading-5 text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-amber-accent"
           />
+        </div>
+      )}
+
+      <NewFolderModal
+        open={creatingFolder}
+        parentPath={currentPath}
+        onClose={() => setCreatingFolder(false)}
+        onCreate={(dirName) => mkdir(currentPath, dirName)}
+      />
+
+      {contextMenu && (
+        <div
+          data-drawer-context-menu
+          role="menu"
+          style={{
+            left: Math.min(window.innerWidth - 192, Math.max(8, contextMenu.x)),
+            top: Math.min(window.innerHeight - 210, Math.max(8, contextMenu.y)),
+          }}
+          className="colab-popover fixed z-50 w-44 rounded-lg border border-[#2e3746] bg-[#1b2029] p-1 shadow-2xl"
+        >
+          {contextTargets.length === 1 && contextTargets[0].type === 'file' && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const entry = contextTargets[0];
+                  setContextMenu(null);
+                  onOpenPreview(entry);
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+              >
+                <Eye className="h-3.5 w-3.5 text-amber-accent" />
+                打开文件
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => handleDownloadEntry(contextTargets[0])}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+              >
+                <Download className="h-3.5 w-3.5 text-teal-accent" />
+                下载文件
+              </button>
+            </>
+          )}
+          {contextTargets.length === 1 && contextTargets[0].type === 'directory' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const entry = contextTargets[0];
+                setContextMenu(null);
+                navigateTo(entry.path);
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+            >
+              <Folder className="h-3.5 w-3.5 text-amber-accent" />
+              打开目录
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => handleCopyEntryPath(contextMenu.entry)}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
+          >
+            <Copy className="h-3.5 w-3.5 text-text-secondary" />
+            复制路径
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={
+              contextTargets.length === 0 ||
+              contextTargets.every((entry) => entry.isDriveRoot)
+            }
+            onClick={() => handleDeletePaths(contextTargets.map((entry) => entry.path))}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-danger transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {contextTargets.length > 1 ? `删除选中 (${contextTargets.length})` : '删除'}
+          </button>
         </div>
       )}
     </aside>

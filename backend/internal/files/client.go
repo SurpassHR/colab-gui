@@ -177,6 +177,92 @@ func (s *Service) Delete(ctx context.Context, accountID, sessionName, remotePath
 	return nil
 }
 
+func (s *Service) Mkdir(ctx context.Context, accountID, sessionName, remotePath string) error {
+	clean, err := SanitizeRemotePath(remotePath)
+	if err != nil {
+		return err
+	}
+	if clean == "/content" {
+		return ErrInvalidPath
+	}
+	if s.bus != nil {
+		if client, err := s.bus.GetClient(ctx, accountID, sessionName); err == nil {
+			if sess, err := client.NewSession(); err == nil {
+				defer sess.Close()
+				cmd := "sh -c 'mkdir -p -- \"$1\"' _ " + shellQuote(clean)
+				if out, err := sess.CombinedOutput(cmd); err == nil {
+					return nil
+				} else if len(strings.TrimSpace(string(out))) > 0 {
+					return fmt.Errorf("mkdir failed: %s", strings.TrimSpace(string(out)))
+				}
+			}
+		}
+	}
+	payload := map[string]any{
+		"name": path.Base(clean),
+		"path": strings.TrimPrefix(clean, "/"),
+		"type": "directory",
+	}
+	resp, err := s.contentsRequest(ctx, accountID, sessionName, http.MethodPut, clean, nil, payload)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("mkdir HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	return nil
+}
+
+func (s *Service) Move(ctx context.Context, accountID, sessionName, sourcePath, targetDir string) (string, error) {
+	cleanSource, err := SanitizeRemotePath(sourcePath)
+	if err != nil {
+		return "", err
+	}
+	cleanTargetDir, err := SanitizeRemotePath(targetDir)
+	if err != nil {
+		return "", err
+	}
+	if cleanSource == "/content" || cleanSource == "/content/drive" {
+		return "", ErrInvalidPath
+	}
+	if cleanTargetDir == cleanSource || strings.HasPrefix(cleanTargetDir, cleanSource+"/") {
+		return "", ErrInvalidPath
+	}
+	target := path.Join(cleanTargetDir, path.Base(cleanSource))
+	if target == cleanSource {
+		return "", fmt.Errorf("source and destination are the same: %s", cleanSource)
+	}
+
+	if s.bus != nil {
+		if client, err := s.bus.GetClient(ctx, accountID, sessionName); err == nil {
+			if sess, err := client.NewSession(); err == nil {
+				defer sess.Close()
+				cmd := "sh -c 'if [ -e \"$2\" ]; then echo destination already exists: \"$2\" >&2; exit 17; fi; mv -- \"$1\" \"$2\"' _ " + shellQuote(cleanSource) + " " + shellQuote(target)
+				if out, err := sess.CombinedOutput(cmd); err == nil {
+					return target, nil
+				} else if len(strings.TrimSpace(string(out))) > 0 {
+					return "", fmt.Errorf("move failed: %s", strings.TrimSpace(string(out)))
+				}
+			}
+		}
+	}
+
+	resp, err := s.contentsRequest(ctx, accountID, sessionName, http.MethodPatch, cleanSource, nil, map[string]any{
+		"path": strings.TrimPrefix(target, "/"),
+	})
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", fmt.Errorf("move HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	return target, nil
+}
+
 func (s *Service) UploadStream(ctx context.Context, accountID, sessionName, remoteDir, filename string, r io.Reader) error {
 	safeName := path.Base(filename)
 	if safeName == "" || safeName == "." || safeName == "/" {

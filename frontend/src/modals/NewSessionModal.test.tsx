@@ -5,6 +5,8 @@ import { NewSessionModal } from './NewSessionModal';
 
 const mockCreateSession = vi.fn();
 const mockDeployTemplate = vi.fn();
+const mockStopSession = vi.fn();
+const mockReloadLiveState = vi.fn().mockResolvedValue(undefined);
 
 const MOCK_ACCOUNTS: Account[] = [
   {
@@ -130,6 +132,9 @@ vi.mock('../demo/mockStore', () => ({
     templates: mockTemplates,
     createSession: mockCreateSession,
     deployTemplate: mockDeployTemplate,
+    apiClient: null,
+    stopSession: mockStopSession,
+    reloadLiveState: mockReloadLiveState,
   }),
 }));
 
@@ -144,8 +149,11 @@ beforeAll(() => {
 
 beforeEach(() => {
   mockTemplates = [MOCK_COMFYUI];
+  MOCK_ACCOUNTS[0].sessions = [];
   mockCreateSession.mockReset();
   mockDeployTemplate.mockReset();
+  mockStopSession.mockReset();
+  mockReloadLiveState.mockClear();
   localStorage.clear();
 });
 
@@ -208,6 +216,77 @@ describe('NewSessionModal', () => {
     });
     expect(mockDeployTemplate).not.toHaveBeenCalled();
     expect(onDeploymentStarted).not.toHaveBeenCalled();
+  });
+
+  it('opens directly in template mode with the requested template preselected', () => {
+    mockTemplates = [MOCK_COMFYUI, MOCK_TRAINER];
+    render(
+      <NewSessionModal
+        open={true}
+        defaultAccountId="acc-alice"
+        defaultTemplateId="ai-toolkit"
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '模板创建' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: '空白创建' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: /A100 GPU/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByLabelText(/训练轮数/)).toBeTruthy();
+    const nameInput = screen.getByPlaceholderText('例如：my-session') as HTMLInputElement;
+    expect(nameInput.value.startsWith('train-')).toBe(true);
+  });
+
+  it('prompts to close existing sessions when allocation is refused and retries creation', async () => {
+    const onClose = vi.fn();
+    const onDeploymentStarted = vi.fn();
+    MOCK_ACCOUNTS[0].sessions = [
+      {
+        name: 'old-session',
+        accountId: 'acc-alice',
+        accelerator: 'CPU',
+        highMem: false,
+        status: 'running',
+        driveMounted: false,
+        mountPath: '/content/drive',
+        uptimeMinutes: 12,
+        webUrl: 'https://colab.research.google.com/',
+      },
+    ];
+    mockCreateSession
+      .mockRejectedValueOnce(
+        new Error('colab: allocation refused: colab new -s comfyui-01 failed: exit status 1'),
+      )
+      .mockResolvedValueOnce({ ...CREATED_SESSION, name: 'comfyui-01' });
+    mockDeployTemplate.mockResolvedValue(STARTED_DEPLOYMENT);
+
+    render(
+      <NewSessionModal
+        open={true}
+        defaultAccountId="acc-alice"
+        defaultTemplateId="comfyui"
+        onClose={onClose}
+        onDeploymentStarted={onDeploymentStarted}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '申请并部署' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('当前账号会话已满')).toBeTruthy();
+    });
+    expect(screen.getByText('old-session')).toBeTruthy();
+    expect(mockDeployTemplate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /关闭选中并继续/ }));
+
+    await waitFor(() => {
+      expect(mockStopSession).toHaveBeenCalledWith('acc-alice', 'old-session');
+      expect(mockCreateSession).toHaveBeenCalledTimes(2);
+      expect(mockDeployTemplate).toHaveBeenCalled();
+      expect(onDeploymentStarted).toHaveBeenCalledWith(STARTED_DEPLOYMENT);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('prefills accelerator, session name suggestion, and dynamic params in template mode', async () => {

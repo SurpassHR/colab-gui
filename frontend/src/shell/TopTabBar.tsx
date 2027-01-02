@@ -7,6 +7,7 @@ import {
   Minus,
   PanelLeft,
   Plus,
+  Rocket,
   Server,
   Settings,
   Square,
@@ -48,6 +49,7 @@ interface TopTabBarProps {
   onCloseSessionTab: (key: string) => void;
   onCloseDeployTab: (deployId: string) => void;
   onOpenNewSession: () => void;
+  onOpenDeployLog: () => void;
   onOpenSettings: () => void;
   onOpenMcpWizard: () => void;
 }
@@ -62,10 +64,11 @@ export function TopTabBar({
   onCloseSessionTab,
   onCloseDeployTab,
   onOpenNewSession,
+  onOpenDeployLog,
   onOpenSettings,
   onOpenMcpWizard,
 }: TopTabBarProps) {
-  const { accounts, telemetry, uploads, isDesktopMode, isLiveMode, isSyncing } = useDemo();
+  const { accounts, deployments, telemetry, uploads, isDesktopMode, isLiveMode, isSyncing } = useDemo();
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
@@ -297,6 +300,18 @@ export function TopTabBar({
 
       {/* Right: global utilities */}
       <div ref={popoverAreaRef} className="app-no-drag relative flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          disabled={deployments.length === 0}
+          onClick={onOpenDeployLog}
+          aria-label="打开部署页面"
+          title={deployments.length > 0 ? '打开部署页面' : '暂无部署记录'}
+          className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-text-secondary"
+        >
+          <Rocket className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">部署</span>
+        </button>
+
         <button
           type="button"
           onClick={() => {

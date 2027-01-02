@@ -21,6 +21,7 @@ let backend: BackendHandle | null = null;
 let backendPromise: Promise<BackendHandle> | null = null;
 let mainWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
+const fileWindows = new Map<string, BrowserWindow>();
 let allowQuit = false;
 let quitPromptOpen = false;
 const recentAuthLaunches = new Map<string, number>();
@@ -311,6 +312,27 @@ function registerIPC() {
     return true;
   });
 
+  ipcMain.handle(
+    'colab:open-file-window',
+    async (
+      _evt,
+      opts: {
+        accountId: string;
+        sessionName: string;
+        entry: {
+          name: string;
+          path: string;
+          type?: string;
+          size?: number;
+          modifiedAt?: string;
+        };
+      },
+    ) => {
+      await openFileWindow(opts);
+      return true;
+    },
+  );
+
   ipcMain.handle('colab:settings-updated', (_evt, nextSettings: unknown) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('colab:settings-updated', nextSettings);
@@ -449,6 +471,65 @@ async function openSettingsWindow(): Promise<void> {
   }
 }
 
+async function openFileWindow(opts: {
+  accountId: string;
+  sessionName: string;
+  entry: { name: string; path: string; size?: number; modifiedAt?: string };
+}): Promise<void> {
+  const key = `${opts.accountId}::${opts.sessionName}::${opts.entry.path}`;
+  const existing = fileWindows.get(key);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.focus();
+    return;
+  }
+
+  const appIconPath = getAppIconPath();
+  const win = new BrowserWindow({
+    width: 1100,
+    height: 800,
+    minWidth: 720,
+    minHeight: 520,
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 15 } }
+      : {}),
+    backgroundColor: '#101318',
+    title: `${opts.entry.name} — Colab GUI`,
+    ...(appIconPath ? { icon: appIconPath } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  fileWindows.set(key, win);
+  win.on('closed', () => {
+    if (fileWindows.get(key) === win) fileWindows.delete(key);
+  });
+
+  const query: Record<string, string> = {
+    window: 'file',
+    accountId: opts.accountId,
+    sessionName: opts.sessionName,
+    path: opts.entry.path,
+    name: opts.entry.name,
+  };
+  if (opts.entry.size !== undefined) query.size = String(opts.entry.size);
+  if (opts.entry.modifiedAt) query.modifiedAt = opts.entry.modifiedAt;
+
+  const devUrl = process.env.COLAB_GUI_DEV_URL;
+  if (devUrl) {
+    const parsed = new URL(devUrl);
+    for (const [k, v] of Object.entries(query)) parsed.searchParams.set(k, v);
+    await win.loadURL(parsed.toString());
+  } else if (app.isPackaged) {
+    await win.loadFile(path.join(process.resourcesPath, 'frontend', 'index.html'), { query });
+  } else {
+    const distHtml = path.resolve(__dirname, '../../frontend/dist/index.html');
+    await win.loadFile(distHtml, { query });
+  }
+}
+
 async function createMainWindow() {
   const appIconPath = getAppIconPath();
   mainWindow = new BrowserWindow({
@@ -481,6 +562,10 @@ async function createMainWindow() {
       settingsWindow.destroy();
       settingsWindow = null;
     }
+    for (const win of fileWindows.values()) {
+      if (!win.isDestroyed()) win.destroy();
+    }
+    fileWindows.clear();
     mainWindow = null;
   });
 

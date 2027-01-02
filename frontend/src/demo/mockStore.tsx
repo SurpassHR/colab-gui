@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiClient } from '../api/client';
+import { isSessionLimitError } from '../api/errors';
 import { getPlatformBridge } from '../platform/bridge';
 import {
   loadLastStateSnapshot,
@@ -438,6 +439,41 @@ function removeFileFromTree(entries: FileEntry[], targetPath: string): FileEntry
     .map((e) => (e.children ? { ...e, children: removeFileFromTree(e.children, targetPath) } : e));
 }
 
+function findTreeEntry(entries: FileEntry[], targetPath: string): FileEntry | undefined {
+  for (const entry of entries) {
+    if (entry.path === targetPath) return entry;
+    if (entry.children) {
+      const found = findTreeEntry(entry.children, targetPath);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+function rewriteEntryPaths(entry: FileEntry, oldPrefix: string, newPrefix: string): FileEntry {
+  const rewrite = (value: string) =>
+    value === oldPrefix ? newPrefix : value.startsWith(oldPrefix + '/') ? newPrefix + value.slice(oldPrefix.length) : value;
+  return {
+    ...entry,
+    path: rewrite(entry.path),
+    children: entry.children?.map((child) => rewriteEntryPaths(child, oldPrefix, newPrefix)),
+  };
+}
+
+function moveEntryInTree(entries: FileEntry[], sourcePath: string, targetDir: string): FileEntry[] {
+  const source = findTreeEntry(entries, sourcePath);
+  if (!source) return entries;
+  if (source.isDriveRoot || sourcePath === '/content' || sourcePath === '/content/drive') return entries;
+  if (source.type === 'directory' && (targetDir === sourcePath || targetDir.startsWith(sourcePath + '/'))) {
+    return entries;
+  }
+  const destPath = `${targetDir.replace(/\/$/, '')}/${source.name}`;
+  if (destPath === sourcePath) return entries;
+  const moved = rewriteEntryPaths(source, sourcePath, destPath);
+  const without = removeFileFromTree(entries, sourcePath);
+  return addFilesToTree(without, targetDir, [moved]);
+}
+
 function collectLoadedChildren(entries: FileEntry[], out = new Map<string, FileEntry[]>()) {
   for (const entry of entries) {
     if (entry.type === 'directory' && entry.children) {
@@ -628,6 +664,9 @@ interface DemoContextValue {
   loadDir: (dirPath: string) => Promise<void>;
   uploadFiles: (targetDir: string, files: Array<{ name: string; size: number }>, rawFiles?: File[]) => void;
   deleteFile: (path: string) => void;
+  deleteFiles: (paths: string[]) => Promise<void>;
+  mkdir: (parentDir: string, name: string) => Promise<void>;
+  moveFiles: (paths: string[], targetDir: string) => Promise<void>;
   refreshFiles: () => void;
   updateSettings: (next: Partial<AppSettings>) => void;
   applyExternalSettings: (next: Partial<AppSettings>) => void;
@@ -1372,6 +1411,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           pushToast({ title: `会话 ${s.name} 已就绪`, tone: 'success' });
           return s;
         } catch (err) {
+          if (isSessionLimitError(err)) throw err;
           pushToast({ title: `申请会话失败：${cleanName}`, detail: String(err), tone: 'error' });
           return null;
         }
@@ -2345,33 +2385,145 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     [activeAccount, activeSession, currentKey, isDesktopInitial, loadDir, pushToast],
   );
 
-  const deleteFile = useCallback(
-    (targetPath: string) => {
+  const deleteFiles = useCallback(
+    async (targetPaths: string[]) => {
       if (!currentKey) return;
+      const uniquePaths = Array.from(new Set(targetPaths.filter(Boolean))).filter(
+        (p) => p !== '/content' && p !== '/content/drive',
+      );
+      if (uniquePaths.length === 0) return;
       const client = apiClientRef.current;
       if (client && activeAccount && activeSession) {
-        const parentDir = targetPath.slice(0, targetPath.lastIndexOf('/')) || '/content';
-        void client
-          .deleteFile(activeAccount.id, activeSession.name, targetPath)
-          .then(() => {
+        const results = await Promise.allSettled(
+          uniquePaths.map(async (targetPath) => {
+            await client.deleteFile(activeAccount.id, activeSession.name, targetPath);
             setFilesBySession((prev) => ({
               ...prev,
               [currentKey]: removeFileFromTree(prev[currentKey] ?? [], targetPath),
             }));
-            void loadDir(parentDir);
-            pushToast({ title: '已删除远端文件', detail: targetPath, tone: 'info' });
-          })
-          .catch((err) => {
-            pushToast({ title: '删除文件失败', detail: String(err), tone: 'error' });
+          }),
+        );
+        const failed = results
+          .map((result, index) =>
+            result.status === 'rejected' ? `${uniquePaths[index]}: ${String(result.reason)}` : '',
+          )
+          .filter(Boolean);
+        const parentDirs = Array.from(
+          new Set(uniquePaths.map((p) => p.slice(0, p.lastIndexOf('/')) || '/content')),
+        );
+        await Promise.all(parentDirs.map((dir) => loadDir(dir)));
+        if (failed.length > 0) {
+          pushToast({ title: `部分文件删除失败`, detail: failed.join('；'), tone: 'error' });
+        } else {
+          pushToast({
+            title: uniquePaths.length > 1 ? `已删除 ${uniquePaths.length} 项` : '已删除远端文件',
+            detail: uniquePaths.length === 1 ? uniquePaths[0] : undefined,
+            tone: 'info',
           });
+        }
+        return;
+      }
+      if (isDesktopInitial) return;
+      setFilesBySession((prev) => {
+        let tree = prev[currentKey] ?? [];
+        for (const targetPath of uniquePaths) {
+          tree = removeFileFromTree(tree, targetPath);
+        }
+        return { ...prev, [currentKey]: tree };
+      });
+      pushToast({
+        title: uniquePaths.length > 1 ? `已删除 ${uniquePaths.length} 项` : '已删除远端文件',
+        detail: uniquePaths.length === 1 ? uniquePaths[0] : undefined,
+        tone: 'info',
+      });
+    },
+    [activeAccount, activeSession, currentKey, isDesktopInitial, loadDir, pushToast],
+  );
+
+  const deleteFile = useCallback(
+    (targetPath: string) => {
+      void deleteFiles([targetPath]);
+    },
+    [deleteFiles],
+  );
+
+  const mkdir = useCallback(
+    async (parentDir: string, name: string) => {
+      if (!currentKey) return;
+      const cleanName = name.trim();
+      if (!cleanName || cleanName === '.' || cleanName === '..' || cleanName.includes('/')) {
+        throw new Error('目录名无效');
+      }
+      const targetPath = `${parentDir.replace(/\/$/, '')}/${cleanName}`;
+      const client = apiClientRef.current;
+      if (client && activeAccount && activeSession) {
+        await client.mkdir(activeAccount.id, activeSession.name, targetPath);
+        await loadDir(parentDir);
+        pushToast({ title: `已创建目录 ${cleanName}`, detail: targetPath, tone: 'success' });
         return;
       }
       if (isDesktopInitial) return;
       setFilesBySession((prev) => ({
         ...prev,
-        [currentKey]: removeFileFromTree(prev[currentKey] ?? [], targetPath),
+        [currentKey]: addFilesToTree(prev[currentKey] ?? [], parentDir, [
+          { name: cleanName, path: targetPath, type: 'directory' },
+        ]),
       }));
-      pushToast({ title: '已删除远端文件', detail: targetPath, tone: 'info' });
+      pushToast({ title: `已创建目录 ${cleanName}`, detail: targetPath, tone: 'success' });
+    },
+    [activeAccount, activeSession, currentKey, isDesktopInitial, loadDir, pushToast],
+  );
+
+  const moveFiles = useCallback(
+    async (paths: string[], targetDir: string) => {
+      if (!currentKey) return;
+      const uniquePaths = Array.from(new Set(paths.filter(Boolean))).filter(
+        (p) => p !== '/content' && p !== '/content/drive' && p !== targetDir,
+      );
+      if (uniquePaths.length === 0) return;
+      const client = apiClientRef.current;
+      if (client && activeAccount && activeSession) {
+        const moved: string[] = [];
+        const failed: string[] = [];
+        for (const sourcePath of uniquePaths) {
+          try {
+            await client.moveFile(activeAccount.id, activeSession.name, sourcePath, targetDir);
+            moved.push(sourcePath);
+            setFilesBySession((prev) => ({
+              ...prev,
+              [currentKey]: moveEntryInTree(prev[currentKey] ?? [], sourcePath, targetDir),
+            }));
+          } catch (err) {
+            failed.push(`${sourcePath}: ${String(err)}`);
+          }
+        }
+        const dirs = new Set<string>([targetDir]);
+        for (const p of moved) dirs.add(p.slice(0, p.lastIndexOf('/')) || '/content');
+        await Promise.all(Array.from(dirs).map((dir) => loadDir(dir)));
+        if (failed.length > 0) {
+          pushToast({ title: '部分文件移动失败', detail: failed.join('；'), tone: 'error' });
+        } else {
+          pushToast({
+            title: moved.length > 1 ? `已移动 ${moved.length} 项` : '已移动文件',
+            detail: targetDir,
+            tone: 'success',
+          });
+        }
+        return;
+      }
+      if (isDesktopInitial) return;
+      setFilesBySession((prev) => {
+        let tree = prev[currentKey] ?? [];
+        for (const sourcePath of uniquePaths) {
+          tree = moveEntryInTree(tree, sourcePath, targetDir);
+        }
+        return { ...prev, [currentKey]: tree };
+      });
+      pushToast({
+        title: uniquePaths.length > 1 ? `已移动 ${uniquePaths.length} 项` : '已移动文件',
+        detail: targetDir,
+        tone: 'success',
+      });
     },
     [activeAccount, activeSession, currentKey, isDesktopInitial, loadDir, pushToast],
   );
@@ -2460,6 +2612,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     loadDir,
     uploadFiles,
     deleteFile,
+    deleteFiles,
+    mkdir,
+    moveFiles,
     refreshFiles,
     updateSettings,
     applyExternalSettings,
