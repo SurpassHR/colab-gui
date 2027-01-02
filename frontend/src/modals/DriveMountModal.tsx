@@ -2,8 +2,10 @@ import { CheckCircle2, ExternalLink, HardDrive, Loader2, Shield } from 'lucide-r
 import { ModalDialog } from '../components/ModalDialog';
 import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
+import { useT } from '../i18n';
 
 export function DriveMountModal() {
+  const t = useT();
   const { mountJob, confirmDriveMount, closeDriveMountModal } = useDemo();
 
   if (!mountJob) return null;
@@ -20,8 +22,8 @@ export function DriveMountModal() {
   return (
     <ModalDialog
       open={Boolean(mountJob)}
-      title={`挂载 Google Drive — ${mountJob.sessionName}`}
-      subtitle={`已锁定目标账号 ${mountJob.email}，避免多账号浏览器串号导致 HTTP 400。`}
+      title={t('modals.driveMount.title', { session: mountJob.sessionName })}
+      subtitle={t('modals.driveMount.subtitle', { email: mountJob.email })}
       onClose={closeDriveMountModal}
       widthClass="max-w-[600px]"
     >
@@ -31,9 +33,9 @@ export function DriveMountModal() {
           <div className="flex items-center gap-2">
             <Shield className="h-4 w-4 text-teal-accent" />
             <div>
-              <div className="font-medium text-text-primary">使用系统默认浏览器完成 Google 授权</div>
+              <div className="font-medium text-text-primary">{t('modals.driveMount.systemBrowserAuth')}</div>
               <div className="text-[11px] text-text-secondary">
-                挂载路径：<code className="font-mono text-text-primary">{mountJob.mountPath}</code>
+                {t('modals.driveMount.mountPathLabel')}<code className="font-mono text-text-primary">{mountJob.mountPath}</code>
               </div>
             </div>
           </div>
@@ -44,7 +46,7 @@ export function DriveMountModal() {
               className="inline-flex h-7 items-center gap-1 rounded-md bg-canvas px-2.5 text-[11px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
             >
               <ExternalLink className="h-3 w-3" />
-              重新打开授权页
+              {t('modals.driveMount.reopenAuthPage')}
             </button>
           )}
         </div>
@@ -70,11 +72,11 @@ export function DriveMountModal() {
         {isMounted ? (
           <div className="flex items-center gap-2 rounded-md bg-teal-soft px-3 py-2 text-xs text-teal-accent">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>挂载完成！文件树已自动刷新，现在可以浏览 {mountJob.mountPath}/MyDrive。</span>
+            <span>{t('modals.driveMount.mountedDone', { path: mountJob.mountPath })}</span>
           </div>
         ) : mountJob.authUrl ? (
           <div className="flex items-center justify-between gap-2 text-[11.5px] text-text-secondary">
-            <span>授权地址：<code className="font-mono text-text-primary">{mountJob.authUrl.slice(0, 56)}…</code></span>
+            <span>{t('modals.driveMount.authUrlLabel')}<code className="font-mono text-text-primary">{mountJob.authUrl.slice(0, 56)}…</code></span>
           </div>
         ) : null}
 
@@ -84,7 +86,7 @@ export function DriveMountModal() {
             onClick={closeDriveMountModal}
             className="h-8 rounded-md px-3 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
           >
-            {isMounted ? '完成' : '取消'}
+            {isMounted ? t('modals.driveMount.done') : t('modals.driveMount.cancel')}
           </button>
           {isAuthNeeded && (
             <button
@@ -93,7 +95,7 @@ export function DriveMountModal() {
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-teal-accent px-3.5 text-xs font-semibold text-[#0d1514] transition-opacity hover:opacity-90"
             >
               <HardDrive className="h-3.5 w-3.5" />
-              我已完成授权，继续挂载
+              {t('modals.driveMount.continueMount')}
             </button>
           )}
           {isPropagating && (
@@ -103,7 +105,7 @@ export function DriveMountModal() {
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-teal-accent/50 px-3.5 text-xs font-semibold text-[#0d1514]"
             >
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              正在传递凭证…
+              {t('modals.driveMount.propagating')}
             </button>
           )}
         </div>

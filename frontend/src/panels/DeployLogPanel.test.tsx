@@ -89,6 +89,7 @@ const BASE_SETTINGS: AppSettings = {
   terminalFallbackFont: 'Menlo',
   terminalFontSize: 13,
   showWelcomePage: false,
+    language: 'system',
 };
 
 const COMFYUI_TEMPLATE: AppTemplate = {

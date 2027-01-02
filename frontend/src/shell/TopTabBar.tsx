@@ -17,6 +17,7 @@ import type { Account, SessionInfo } from '../api/types';
 import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
 import { BrandIcon } from '../components/BrandIcon';
+import { useT } from '../i18n';
 
 export type WorkspaceTab =
   | { kind: 'vaults' }
@@ -69,6 +70,7 @@ export function TopTabBar({
   onOpenMcpWizard,
 }: TopTabBarProps) {
   const { accounts, deployments, telemetry, uploads, isDesktopMode, isLiveMode, isSyncing } = useDemo();
+  const t = useT();
   const [transfersOpen, setTransfersOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
@@ -129,7 +131,7 @@ export function TopTabBar({
             </span>
           )}
           {isDesktopMode && isLiveMode && isSyncing && (
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-accent" title="正在同步" />
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-accent" title={t('shell.topBar.syncing')} />
           )}
         </div>
 
@@ -137,8 +139,8 @@ export function TopTabBar({
           <button
             type="button"
             onClick={onToggleSessionsRail}
-            title={sessionsRailOpen ? '收起会话列表' : '展开会话列表'}
-            aria-label={sessionsRailOpen ? '收起会话列表' : '展开会话列表'}
+            title={sessionsRailOpen ? t('shell.topBar.collapseRail') : t('shell.topBar.expandRail')}
+            aria-label={sessionsRailOpen ? t('shell.topBar.collapseRail') : t('shell.topBar.expandRail')}
             className={`app-no-drag flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
               sessionsRailOpen
                 ? 'border-amber-accent/30 bg-amber-soft text-amber-accent'
@@ -159,7 +161,7 @@ export function TopTabBar({
           }`}
         >
           <LayoutGrid className="h-3.5 w-3.5" />
-          <span>资源中心</span>
+          <span>{t('shell.common.resources')}</span>
         </button>
 
         <button
@@ -172,7 +174,7 @@ export function TopTabBar({
           }`}
         >
           <FolderOpen className="h-3.5 w-3.5" />
-          <span>SFTP 文件</span>
+          <span>{t('shell.common.sftpFiles')}</span>
         </button>
 
         <span className="mx-1 h-4 w-px shrink-0 bg-[#2e3746]" />
@@ -225,18 +227,18 @@ export function TopTabBar({
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${isMismatchHere ? 'bg-danger' : dotClass}`}
                 title={
                   !session
-                    ? '会话已停止'
+                    ? t('shell.topBar.sessionStopped')
                     : isMismatchHere
-                      ? `规格降级: 请求 ${telemetry.requestedAccelerator}`
+                      ? t('shell.topBar.specDowngraded', { requested: telemetry.requestedAccelerator ?? '' })
                       : session.remoteOnly
-                        ? '云端占用'
-                        : '运行中'
+                        ? t('shell.common.cloudOccupied')
+                        : t('shell.common.running')
                 }
               />
               <button
                 type="button"
-                aria-label={`关闭标签 ${tab.sessionName}`}
-                title="关闭标签（不断开远端会话）"
+                aria-label={t('shell.topBar.closeTabAria', { name: tab.sessionName })}
+                title={t('shell.topBar.closeTabTitle')}
                 onClick={(e) => {
                   e.stopPropagation();
                   onCloseSessionTab(tab.key);
@@ -274,7 +276,7 @@ export function TopTabBar({
               <span className="max-w-[140px] truncate">{tab.title}</span>
               <button
                 type="button"
-                aria-label={`关闭部署日志 ${tab.title}`}
+                aria-label={t('shell.topBar.closeDeployAria', { title: tab.title })}
                 onClick={(e) => {
                   e.stopPropagation();
                   onCloseDeployTab(tab.deployId);
@@ -290,8 +292,8 @@ export function TopTabBar({
         <button
           type="button"
           onClick={onOpenNewSession}
-          aria-label="新建会话"
-          title="新建会话"
+          aria-label={t('shell.common.newSession')}
+          title={t('shell.common.newSession')}
           className="app-no-drag flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -304,12 +306,12 @@ export function TopTabBar({
           type="button"
           disabled={deployments.length === 0}
           onClick={onOpenDeployLog}
-          aria-label="打开部署页面"
-          title={deployments.length > 0 ? '打开部署页面' : '暂无部署记录'}
+          aria-label={t('shell.topBar.openDeploy')}
+          title={deployments.length > 0 ? t('shell.topBar.openDeploy') : t('shell.topBar.noDeployments')}
           className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-text-secondary"
         >
           <Rocket className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">部署</span>
+          <span className="hidden sm:inline">{t('shell.topBar.deploy')}</span>
         </button>
 
         <button
@@ -318,8 +320,8 @@ export function TopTabBar({
             setTransfersOpen((v) => !v);
             setMcpOpen(false);
           }}
-          aria-label="传输队列"
-          title="文件传输队列"
+          aria-label={t('shell.topBar.transfers')}
+          title={t('shell.topBar.transfersTitle')}
           className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors ${
             transfersOpen ? 'bg-hover text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'
           }`}
@@ -338,8 +340,8 @@ export function TopTabBar({
             setMcpOpen((v) => !v);
             setTransfersOpen(false);
           }}
-          aria-label="MCP 服务"
-          title="MCP 服务状态"
+          aria-label={t('shell.common.mcpService')}
+          title={t('shell.topBar.mcpStatus')}
           className={`hidden h-7 items-center gap-1.5 rounded-md px-2 text-xs transition-colors sm:inline-flex ${
             mcpOpen ? 'bg-hover text-text-primary' : 'text-text-secondary hover:bg-hover hover:text-text-primary'
           }`}
@@ -353,8 +355,8 @@ export function TopTabBar({
         <button
           type="button"
           onClick={onOpenSettings}
-          aria-label="打开设置"
-          title="设置"
+          aria-label={t('shell.common.openSettings')}
+          title={t('shell.common.settings')}
           className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
         >
           <Settings className="h-3.5 w-3.5" />
@@ -365,7 +367,7 @@ export function TopTabBar({
             <button
               type="button"
               onClick={() => void getPlatformBridge().minimizeWindow()}
-              aria-label="最小化窗口"
+              aria-label={t('shell.topBar.minimize')}
               className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-hover hover:text-text-primary"
             >
               <Minus className="h-3.5 w-3.5" />
@@ -376,7 +378,7 @@ export function TopTabBar({
                 const next = await getPlatformBridge().toggleMaximizeWindow();
                 setMaximized(next);
               }}
-              aria-label={maximized ? '还原窗口' : '最大化窗口'}
+              aria-label={maximized ? t('shell.topBar.restoreWindow') : t('shell.topBar.maximizeWindow')}
               className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-hover hover:text-text-primary"
             >
               {maximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
@@ -384,7 +386,7 @@ export function TopTabBar({
             <button
               type="button"
               onClick={() => void getPlatformBridge().closeWindow()}
-              aria-label="关闭窗口"
+              aria-label={t('shell.topBar.closeWindow')}
               className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-danger/20 hover:text-danger"
             >
               <X className="h-3.5 w-3.5" />
@@ -396,7 +398,7 @@ export function TopTabBar({
         {transfersOpen && (
           <div className="absolute right-0 top-9 z-40 w-72 rounded-xl border border-[#323c4c] bg-raised p-2.5 text-xs shadow-2xl">
             <div className="mb-2 flex items-center justify-between font-medium text-text-primary">
-              <span>传输队列 ({uploads.length})</span>
+              <span>{t('shell.topBar.transferQueueTitle', { count: uploads.length })}</span>
               <button
                 type="button"
                 onClick={() => setTransfersOpen(false)}
@@ -407,7 +409,7 @@ export function TopTabBar({
             </div>
             {uploads.length === 0 ? (
               <div className="rounded-lg bg-canvas px-3 py-4 text-center text-text-muted">
-                当前没有传输任务
+                {t('shell.topBar.noTransfers')}
               </div>
             ) : (
               <div className="max-h-60 space-y-1.5 overflow-y-auto workbench-scroll">
@@ -442,14 +444,14 @@ export function TopTabBar({
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-semibold text-text-primary">
                 <Server className="h-3.5 w-3.5 text-amber-accent" />
-                MCP 服务
+                {t('shell.common.mcpService')}
               </span>
               <span
                 className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium ${
                   mcpRunning ? 'bg-teal-soft text-teal-accent' : 'bg-canvas text-text-muted'
                 }`}
               >
-                {mcpRunning ? '运行中' : '未启用'}
+                {mcpRunning ? t('shell.common.running') : t('shell.common.disabled')}
               </span>
             </div>
             <div className="truncate rounded-md bg-canvas px-2 py-1.5 font-mono text-[11px] text-text-secondary">
@@ -458,15 +460,15 @@ export function TopTabBar({
             <div className="grid grid-cols-3 gap-1.5 text-center">
               <div className="rounded-md bg-canvas py-1.5">
                 <div className="font-mono font-semibold tabular-nums">{mcp?.toolCount ?? 0}</div>
-                <div className="text-[10.5px] text-text-muted">工具</div>
+                <div className="text-[10.5px] text-text-muted">{t('shell.topBar.tools')}</div>
               </div>
               <div className="rounded-md bg-canvas py-1.5">
                 <div className="font-mono font-semibold tabular-nums">{mcp?.requestCount ?? 0}</div>
-                <div className="text-[10.5px] text-text-muted">请求</div>
+                <div className="text-[10.5px] text-text-muted">{t('shell.topBar.requests')}</div>
               </div>
               <div className="rounded-md bg-canvas py-1.5">
                 <div className="font-mono font-semibold tabular-nums">{mcp?.clients?.length ?? 0}</div>
-                <div className="text-[10.5px] text-text-muted">客户端</div>
+                <div className="text-[10.5px] text-text-muted">{t('shell.topBar.clients')}</div>
               </div>
             </div>
             <button
@@ -477,7 +479,7 @@ export function TopTabBar({
               }}
               className="h-7 w-full rounded-md bg-amber-soft font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"
             >
-              打开配置向导
+              {t('shell.topBar.openWizard')}
             </button>
           </div>
         )}

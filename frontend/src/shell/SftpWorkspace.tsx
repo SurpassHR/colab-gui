@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { FileEntry } from '../api/types';
 import { useDemo } from '../demo/mockStore';
+import { useLanguage, useT } from '../i18n';
 import { getPlatformBridge, type LocalFsEntry } from '../platform/bridge';
 import { NewFolderModal } from '../modals/NewFolderModal';
 import { FileTypeBadge as TypeBadge, findDirEntries, formatBytes, getFileTypeMeta } from './fileMeta';
@@ -29,6 +30,8 @@ interface SftpWorkspaceProps {
 }
 
 export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
+  const t = useT();
+  const language = useLanguage();
   const bridge = getPlatformBridge();
   const isDesktop = bridge.isDesktop;
   const {
@@ -130,7 +133,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
           });
         }
       } catch (err) {
-        setLocalError(err instanceof Error ? err.message : '无法读取本地目录');
+        setLocalError(err instanceof Error ? err.message : t('panels.sftp.localReadFailed'));
       } finally {
         setLocalLoading(false);
       }
@@ -250,15 +253,16 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
       const bd = b.type === 'directory' ? 0 : 1;
       if (ad !== bd) return ad - bd;
       let cmp = 0;
-      if (localSort.col === 'name') cmp = a.name.localeCompare(b.name);
-      else if (localSort.col === 'mtime') cmp = a.modifiedAt.localeCompare(b.modifiedAt);
+      if (localSort.col === 'name') cmp = a.name.localeCompare(b.name, language);
+      else if (localSort.col === 'mtime') cmp = a.modifiedAt.localeCompare(b.modifiedAt, language);
       else if (localSort.col === 'size') cmp = a.size - b.size;
       else cmp = getFileTypeMeta(a.name, a.type === 'directory').label.localeCompare(
         getFileTypeMeta(b.name, b.type === 'directory').label,
+        language,
       );
       return localSort.asc ? cmp : -cmp;
     });
-  }, [localEntries, localSearch, localShowHidden, localSort]);
+  }, [localEntries, localSearch, localShowHidden, localSort, language]);
 
   const filteredRemote = useMemo(() => {
     const q = remoteSearch.trim().toLowerCase();
@@ -272,15 +276,16 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
       const bd = b.type === 'directory' ? 0 : 1;
       if (ad !== bd) return ad - bd;
       let cmp = 0;
-      if (remoteSort.col === 'name') cmp = a.name.localeCompare(b.name);
-      else if (remoteSort.col === 'mtime') cmp = (a.modifiedAt ?? '').localeCompare(b.modifiedAt ?? '');
+      if (remoteSort.col === 'name') cmp = a.name.localeCompare(b.name, language);
+      else if (remoteSort.col === 'mtime') cmp = (a.modifiedAt ?? '').localeCompare(b.modifiedAt ?? '', language);
       else if (remoteSort.col === 'size') cmp = (a.size ?? 0) - (b.size ?? 0);
       else cmp = getFileTypeMeta(a.name, a.type === 'directory', a.isDriveRoot).label.localeCompare(
         getFileTypeMeta(b.name, b.type === 'directory', b.isDriveRoot).label,
+        language,
       );
       return remoteSort.asc ? cmp : -cmp;
     });
-  }, [rawRemoteEntries, remoteSearch, remoteShowHidden, remoteSort]);
+  }, [rawRemoteEntries, remoteSearch, remoteShowHidden, remoteSort, language]);
 
   const selectedRemoteEntries = useMemo(
     () => rawRemoteEntries.filter((entry) => remoteSelectedPaths.has(entry.path)),
@@ -308,7 +313,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
 
   const handleCopyRemotePath = (entry: FileEntry) => {
     void navigator.clipboard?.writeText(entry.path).catch(() => {});
-    pushToast({ title: '已复制远端路径', detail: entry.path, tone: 'info' });
+    pushToast({ title: t('panels.sftp.pathCopied'), detail: entry.path, tone: 'info' });
     setRemoteMenu(null);
   };
 
@@ -379,11 +384,11 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
 
   const uploadLocalEntry = async (entry: LocalFsEntry) => {
     if (entry.type !== 'file') {
-      pushToast({ title: '暂仅支持上传单个文件', tone: 'warning' });
+      pushToast({ title: t('panels.sftp.singleFileOnly'), tone: 'warning' });
       return;
     }
     if (!activeAccount || !activeSession) {
-      pushToast({ title: '请先在右侧选择一个活动会话', tone: 'warning' });
+      pushToast({ title: t('panels.sftp.selectSessionFirst'), tone: 'warning' });
       return;
     }
     setTransferring(true);
@@ -393,10 +398,10 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
       copy.set(res.bytes);
       const file = new File([copy.buffer], res.name);
       uploadFiles(remotePath, [{ name: res.name, size: res.size }], [file]);
-      pushToast({ title: `已加入上传队列：${res.name}`, detail: remotePath, tone: 'info' });
+      pushToast({ title: t('panels.sftp.uploadQueued', { name: res.name }), detail: remotePath, tone: 'info' });
     } catch (err) {
       pushToast({
-        title: `上传失败：${entry.name}`,
+        title: t('panels.sftp.uploadFailed', { name: entry.name }),
         detail: err instanceof Error ? err.message : String(err),
         tone: 'error',
       });
@@ -407,7 +412,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
 
   const handleUploadSelected = async () => {
     if (!localSelected || localSelected.type !== 'file') {
-      pushToast({ title: '请先在左侧选择一个本地文件', tone: 'warning' });
+      pushToast({ title: t('panels.sftp.selectLocalFile'), tone: 'warning' });
       return;
     }
     await uploadLocalEntry(localSelected);
@@ -465,7 +470,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
           fileName: entry.name,
           bytes,
         });
-        pushToast({ title: `已下载到本地`, detail: saved.path, tone: 'success' });
+        pushToast({ title: t('panels.sftp.downloadedLocal'), detail: saved.path, tone: 'success' });
         void loadLocal(localPath, false);
       } else {
         const copy = new Uint8Array(bytes.byteLength);
@@ -476,11 +481,11 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
         a.download = entry.name;
         a.click();
         URL.revokeObjectURL(url);
-        pushToast({ title: `已开始浏览器下载：${entry.name}`, tone: 'success' });
+        pushToast({ title: t('panels.sftp.browserDownloadStarted', { name: entry.name }), tone: 'success' });
       }
     } catch (err) {
       pushToast({
-        title: `下载失败：${entry.name}`,
+        title: t('panels.sftp.downloadFailed', { name: entry.name }),
         detail: err instanceof Error ? err.message : String(err),
         tone: 'error',
       });
@@ -491,7 +496,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
 
   const handleDownloadSelected = async () => {
     if (!remoteSelected || remoteSelected.type !== 'file') {
-      pushToast({ title: '请先在右侧选择一个远端文件', tone: 'warning' });
+      pushToast({ title: t('panels.sftp.selectRemoteFile'), tone: 'warning' });
       return;
     }
     await downloadRemoteEntry(remoteSelected);
@@ -541,16 +546,16 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
           <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[#252c38] bg-[#151920] px-3">
             <div className="flex items-center gap-2">
               <span className="rounded bg-[#60a5fa]/15 px-2 py-0.5 text-xs font-semibold text-[#60a5fa]">
-                本地 Local
+                {t('panels.sftp.localPaneLabel')}
               </span>
-              {localLoading && <span className="text-[11px] text-text-muted">加载中…</span>}
+              {localLoading && <span className="text-[11px] text-text-muted">{t('panels.sftp.loading')}</span>}
             </div>
             {isDesktop && (
               <div className="flex items-center gap-1 text-text-secondary">
                 <button
                   type="button"
                   onClick={() => setLocalShowHidden((v) => !v)}
-                  title={localShowHidden ? '隐藏 dotfile' : '显示隐藏文件'}
+                  title={localShowHidden ? t('panels.sftp.hideDotfiles') : t('panels.sftp.showHiddenFiles')}
                   className={`flex h-7 w-7 items-center justify-center rounded ${
                     localShowHidden ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                   }`}
@@ -560,7 +565,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                 <button
                   type="button"
                   onClick={() => localPath && void loadLocal(localPath, false)}
-                  title="刷新本地目录"
+                  title={t('panels.sftp.refreshLocal')}
                   className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -573,7 +578,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs text-text-muted">
               <Folder className="h-8 w-8 opacity-40" />
               <div className="max-w-xs leading-relaxed">
-                浏览器模式下无法直接浏览本地磁盘，请使用桌面端体验完整双栏 SFTP，或点击下方直接上传文件到远端。
+                {t('panels.sftp.browserModeHint')}
               </div>
               <button
                 type="button"
@@ -581,7 +586,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-accent px-3.5 font-semibold text-[#111419] hover:opacity-90"
               >
                 <Upload className="h-3.5 w-3.5" />
-                选择文件上传
+                {t('panels.sftp.chooseFiles')}
               </button>
             </div>
           ) : (
@@ -614,7 +619,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                 <button
                   type="button"
                   onClick={() => localHome && void loadLocal(localHome, true)}
-                  title="主目录"
+                  title={t('panels.sftp.homeDir')}
                   className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-hover"
                 >
                   <Home className="h-3.5 w-3.5" />
@@ -654,7 +659,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                     onKeyDown={(e) => {
                       if (e.key === 'Escape') setLocalSearch('');
                     }}
-                    placeholder="过滤"
+                    placeholder={t('panels.sftp.filterPlaceholder')}
                     className="h-6 w-28 rounded bg-canvas pl-6 pr-2 text-[11px] text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-amber-accent"
                   />
                 </div>
@@ -671,25 +676,25 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                           onClick={() => toggleSort(localSort, setLocalSort, 'name')}
                           className="w-[46%] cursor-pointer px-3 py-2 font-medium hover:text-text-primary"
                         >
-                          名称{sortArrow(localSort, 'name')}
+                           {t('panels.sftp.colName')}{sortArrow(localSort, 'name')}
                         </th>
                         <th
                           onClick={() => toggleSort(localSort, setLocalSort, 'mtime')}
                           className="hidden w-[26%] cursor-pointer px-2 py-2 font-medium hover:text-text-primary lg:table-cell"
                         >
-                          修改时间{sortArrow(localSort, 'mtime')}
+                          {t('panels.sftp.colModified')}{sortArrow(localSort, 'mtime')}
                         </th>
                         <th
                           onClick={() => toggleSort(localSort, setLocalSort, 'size')}
                           className="w-[16%] cursor-pointer px-2 py-2 text-right font-medium hover:text-text-primary"
                         >
-                          大小{sortArrow(localSort, 'size')}
+                          {t('panels.sftp.colSize')}{sortArrow(localSort, 'size')}
                         </th>
                         <th
                           onClick={() => toggleSort(localSort, setLocalSort, 'type')}
                           className="hidden w-[12%] cursor-pointer px-2 py-2 font-medium hover:text-text-primary sm:table-cell"
                         >
-                          类型{sortArrow(localSort, 'type')}
+                          {t('panels.sftp.colType')}{sortArrow(localSort, 'type')}
                         </th>
                       </tr>
                     </thead>
@@ -758,7 +763,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
               </div>
 
               <div className="flex h-7 shrink-0 items-center justify-between border-t border-[#252c38] bg-[#151920] px-3 font-mono text-[10.5px] text-text-muted">
-                <span>{filteredLocal.length} 个项目</span>
+                <span>{t('panels.sftp.itemCount', { count: filteredLocal.length })}</span>
                 <span className="ml-2 truncate">{localPath}</span>
               </div>
             </>
@@ -771,7 +776,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
             type="button"
             disabled={transferring || !isDesktop || !localSelected || localSelected.type !== 'file'}
             onClick={() => void handleUploadSelected()}
-            title="上传选中本地文件到当前远端目录"
+            title={t('panels.sftp.uploadSelectedTitle')}
             className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-soft text-amber-accent transition-opacity hover:bg-amber-accent/25 disabled:cursor-not-allowed disabled:opacity-35"
           >
             <ArrowRight className="h-4 w-4" />
@@ -780,7 +785,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
             type="button"
             disabled={transferring || !remoteSelected || remoteSelected.type !== 'file'}
             onClick={() => void handleDownloadSelected()}
-            title="下载选中远端文件到当前本地目录"
+            title={t('panels.sftp.downloadSelectedTitle')}
             className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-soft text-teal-accent transition-opacity hover:bg-teal-accent/25 disabled:cursor-not-allowed disabled:opacity-35"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -792,7 +797,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
           <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[#252c38] bg-[#151920] px-3">
             <div className="flex min-w-0 items-center gap-2">
               <span className="shrink-0 rounded bg-amber-soft px-2 py-0.5 text-xs font-semibold text-amber-accent">
-                远端 Colab
+                {t('panels.sftp.remotePaneLabel')}
               </span>
               <select
                 value={activeAccount && activeSession ? `${activeAccount.id}::${activeSession.name}` : ''}
@@ -806,7 +811,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                     clearRemoteSelection();
                   }
                 }}
-                aria-label="选择远端会话"
+                aria-label={t('panels.sftp.selectRemoteSession')}
                 className="h-7 max-w-[180px] rounded border border-[#2e3746] bg-panel px-2 font-mono text-xs text-text-primary focus:outline-none"
               >
                 {sessionOptions.map(({ acct, session }) => (
@@ -820,8 +825,8 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => setCreatingFolder(true)}
-                title="新建目录"
-                aria-label="新建目录"
+                title={t('panels.sftp.newFolder')}
+                aria-label={t('panels.sftp.newFolder')}
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
@@ -829,7 +834,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => webFileInputRef.current?.click()}
-                title="上传文件"
+                title={t('panels.sftp.uploadFile')}
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <Upload className="h-3.5 w-3.5" />
@@ -838,7 +843,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                 type="button"
                 disabled={!remoteSelected || remoteSelected.type !== 'file'}
                 onClick={() => void handleDownloadSelected()}
-                title="下载选中文件"
+                title={t('panels.sftp.downloadSelected')}
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary disabled:opacity-35"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -851,13 +856,13 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                 }
                 title={
                   selectedRemoteEntries.length > 1
-                    ? `删除选中的 ${selectedRemoteEntries.length} 项`
-                    : '删除选中项'
+                    ? t('panels.sftp.deleteSelectedCount', { count: selectedRemoteEntries.length })
+                    : t('panels.sftp.deleteSelected')
                 }
                 aria-label={
                   selectedRemoteEntries.length > 1
-                    ? `删除选中的 ${selectedRemoteEntries.length} 项`
-                    : '删除选中项'
+                    ? t('panels.sftp.deleteSelectedCount', { count: selectedRemoteEntries.length })
+                    : t('panels.sftp.deleteSelected')
                 }
                 className="flex h-7 w-7 items-center justify-center rounded text-danger hover:bg-danger-soft disabled:opacity-35"
               >
@@ -866,7 +871,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => setRemoteShowHidden((v) => !v)}
-                title={remoteShowHidden ? '隐藏 dotfile' : '显示隐藏文件'}
+                title={remoteShowHidden ? t('panels.sftp.hideDotfiles') : t('panels.sftp.showHiddenFiles')}
                 className={`flex h-7 w-7 items-center justify-center rounded ${
                   remoteShowHidden ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                 }`}
@@ -879,7 +884,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                   refreshFiles();
                   if (isLiveMode) void loadDir(remotePath);
                 }}
-                title="刷新远端目录"
+                title={t('panels.sftp.refreshRemote')}
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -956,7 +961,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') setRemoteSearch('');
                 }}
-                placeholder="过滤"
+                placeholder={t('panels.sftp.filterPlaceholder')}
                 className="h-6 w-28 rounded bg-canvas pl-6 pr-2 text-[11px] text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-amber-accent"
               />
             </div>
@@ -978,7 +983,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
           >
             {remoteDragOver && (
               <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-canvas/75 text-xs font-medium text-amber-accent">
-                松开上传到 {remotePath}
+                {t('panels.sftp.dropToUpload', { path: remotePath })}
               </div>
             )}
             <table className="w-full table-fixed border-collapse text-left text-xs">
@@ -988,25 +993,25 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                     onClick={() => toggleSort(remoteSort, setRemoteSort, 'name')}
                     className="w-[46%] cursor-pointer px-3 py-2 font-medium hover:text-text-primary"
                   >
-                    名称{sortArrow(remoteSort, 'name')}
+                    {t('panels.sftp.colName')}{sortArrow(remoteSort, 'name')}
                   </th>
                   <th
                     onClick={() => toggleSort(remoteSort, setRemoteSort, 'mtime')}
                     className="hidden w-[26%] cursor-pointer px-2 py-2 font-medium hover:text-text-primary lg:table-cell"
                   >
-                    修改时间{sortArrow(remoteSort, 'mtime')}
+                    {t('panels.sftp.colModified')}{sortArrow(remoteSort, 'mtime')}
                   </th>
                   <th
                     onClick={() => toggleSort(remoteSort, setRemoteSort, 'size')}
                     className="w-[16%] cursor-pointer px-2 py-2 text-right font-medium hover:text-text-primary"
                   >
-                    大小{sortArrow(remoteSort, 'size')}
+                    {t('panels.sftp.colSize')}{sortArrow(remoteSort, 'size')}
                   </th>
                   <th
                     onClick={() => toggleSort(remoteSort, setRemoteSort, 'type')}
                     className="hidden w-[12%] cursor-pointer px-2 py-2 font-medium hover:text-text-primary sm:table-cell"
                   >
-                    类型{sortArrow(remoteSort, 'type')}
+                    {t('panels.sftp.colType')}{sortArrow(remoteSort, 'type')}
                   </th>
                 </tr>
               </thead>
@@ -1092,7 +1097,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
                 {filteredRemote.length === 0 && (
                   <tr>
                     <td colSpan={4} className="px-3 py-8 text-center text-xs text-text-muted">
-                      当前目录为空或没有匹配项
+                      {t('panels.sftp.remoteEmpty')}
                     </td>
                   </tr>
                 )}
@@ -1102,9 +1107,9 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
 
           <div className="flex h-7 shrink-0 items-center justify-between border-t border-[#252c38] bg-[#151920] px-3 font-mono text-[10.5px] text-text-muted">
             <span>
-              {filteredRemote.length} 个项目
+              {t('panels.sftp.itemCount', { count: filteredRemote.length })}
               {selectedRemoteEntries.length > 0
-                ? ` · 已选 ${selectedRemoteEntries.length} 项`
+                ? t('panels.sftp.selectedCount', { count: selectedRemoteEntries.length })
                 : ''}
             </span>
             <span className="ml-2 truncate">{remotePath}</span>
@@ -1141,7 +1146,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
             >
               <Eye className="h-3.5 w-3.5 text-amber-accent" />
-              打开文件
+              {t('panels.sftp.openFile')}
             </button>
           )}
           {remoteMenuTargets.length === 1 && remoteMenuTargets[0].type === 'directory' && (
@@ -1156,7 +1161,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
             >
               <Folder className="h-3.5 w-3.5 text-amber-accent" />
-              打开目录
+              {t('panels.sftp.openDir')}
             </button>
           )}
           {remoteMenuTargets.length === 1 && remoteMenuTargets[0].type === 'file' && (
@@ -1167,7 +1172,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
             >
               <Download className="h-3.5 w-3.5 text-teal-accent" />
-              下载文件
+              {t('panels.sftp.downloadFile')}
             </button>
           )}
           <button
@@ -1177,7 +1182,7 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
           >
             <Copy className="h-3.5 w-3.5 text-text-secondary" />
-            复制路径
+            {t('panels.sftp.copyPath')}
           </button>
           <button
             type="button"
@@ -1193,8 +1198,8 @@ export function SftpWorkspace({ onOpenPreview }: SftpWorkspaceProps) {
           >
             <Trash2 className="h-3.5 w-3.5" />
             {remoteMenuTargets.length > 1
-              ? `删除选中 (${remoteMenuTargets.length})`
-              : '删除'}
+              ? t('panels.sftp.deleteSelectedMenu', { count: remoteMenuTargets.length })
+              : t('panels.sftp.delete')}
           </button>
         </div>
       )}

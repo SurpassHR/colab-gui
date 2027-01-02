@@ -20,6 +20,7 @@ import { getPlatformBridge } from '../platform/bridge';
 import { TerminalPanel } from '../panels/TerminalPanel';
 import { DEPLOY_STATUS_LABELS, isTerminalDeploymentStatus } from '../panels/DeployLogPanel';
 import { SessionDrawer, type DrawerTabId, type TerminalSplitMode } from './SessionDrawer';
+import { useT } from '../i18n';
 
 function formatRate(kbps: number): string {
   if (kbps >= 1024) return `${(kbps / 1024).toFixed(1)}M`;
@@ -84,6 +85,7 @@ export function SessionWorkspace({
     selectSession,
     pushToast,
   } = useDemo();
+  const t = useT();
 
   const [splitMode, setSplitMode] = useState<TerminalSplitMode>('none');
   const splitOpen = splitMode !== 'none';
@@ -323,8 +325,8 @@ export function SessionWorkspace({
       account.browserProfileDirectory,
     );
     pushToast({
-      title: `已在账号对应 Chrome Profile 打开 ${session.name}`,
-      detail: '连接至当前 CLI 会话对应的网页版 Colab',
+      title: t('shell.common.openWebToastTitle', { name: session.name }),
+      detail: t('shell.common.openWebToastDetail'),
       tone: 'info',
     });
   };
@@ -343,7 +345,7 @@ export function SessionWorkspace({
       if (!pendingCwdSyncRef.current) return;
       pendingCwdSyncRef.current = false;
       setSyncedDrawerPath((prev) => ({ path: detail.path!, seq: (prev?.seq ?? 0) + 1 }));
-      pushToast({ title: '已同步终端路径到目录', detail: detail.path, tone: 'info' });
+      pushToast({ title: t('shell.workspace.syncedPath'), detail: detail.path, tone: 'info' });
     };
     window.addEventListener('colab:terminal-cwd', onTerminalCwd);
     return () => window.removeEventListener('colab:terminal-cwd', onTerminalCwd);
@@ -351,7 +353,7 @@ export function SessionWorkspace({
 
   const handleSyncFromTerminal = () => {
     if (!primaryTermId) {
-      pushToast({ title: '当前没有活动终端，无法读取路径', tone: 'warning' });
+      pushToast({ title: t('shell.workspace.noActiveTerminal'), tone: 'warning' });
       return;
     }
     pendingCwdSyncRef.current = true;
@@ -366,7 +368,7 @@ export function SessionWorkspace({
     const escaped = `'${dirPath.replace(/'/g, `'\\''`)}'`;
     if (!primaryTermId) {
       navigator.clipboard?.writeText(`cd ${escaped}`).catch(() => {});
-      pushToast({ title: '已复制 cd 命令', detail: `cd ${escaped}`, tone: 'info' });
+      pushToast({ title: t('shell.workspace.copiedCdCommand'), detail: `cd ${escaped}`, tone: 'info' });
       return;
     }
     window.dispatchEvent(
@@ -374,7 +376,7 @@ export function SessionWorkspace({
         detail: { terminalId: primaryTermId, data: `cd ${escaped}\r` },
       }),
     );
-    pushToast({ title: '已在终端切换工作目录', detail: dirPath, tone: 'info' });
+    pushToast({ title: t('shell.workspace.cdSent'), detail: dirPath, tone: 'info' });
   };
 
   // Keep only the active tab's drawer in DOM (with smooth animated width wrapper)
@@ -422,8 +424,8 @@ export function SessionWorkspace({
             <button
               type="button"
               onClick={() => onDrawerOpenChange(!drawerOpen)}
-              title={drawerOpen ? '收起侧边栏' : '呼出侧边栏'}
-              aria-label={drawerOpen ? '收起侧边栏' : '呼出侧边栏'}
+              title={drawerOpen ? t('shell.drawer.collapseSidebar') : t('shell.workspace.openSidebar')}
+              aria-label={drawerOpen ? t('shell.drawer.collapseSidebar') : t('shell.workspace.openSidebar')}
               className={`flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors ${
                 drawerOpen
                   ? 'bg-amber-soft text-amber-accent'
@@ -442,7 +444,10 @@ export function SessionWorkspace({
                 }`}
                 title={
                   accelMismatch
-                    ? `请求 ${telemetry.requestedAccelerator}，实际分配 ${session.accelerator}`
+                    ? t('shell.workspace.requestedVsActual', {
+                        requested: telemetry.requestedAccelerator ?? '',
+                        actual: session.accelerator,
+                      })
                     : session.accelerator
                 }
               >
@@ -455,9 +460,9 @@ export function SessionWorkspace({
               onClick={() => {
                 const target = `${account?.email ?? accountId}/${sessionName}`;
                 navigator.clipboard?.writeText(target).catch(() => {});
-                pushToast({ title: '已复制会话标识', detail: target, tone: 'info' });
+                pushToast({ title: t('shell.workspace.copiedSessionId'), detail: target, tone: 'info' });
               }}
-              title="复制会话标识"
+              title={t('shell.workspace.copySessionId')}
               className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-text-primary"
             >
               <Copy className="h-3.5 w-3.5" />
@@ -472,7 +477,7 @@ export function SessionWorkspace({
                 onDrawerOpenChange(true);
                 onDrawerTabChange('monitor');
               }}
-              title="点击在侧边栏展开系统监控 HUD"
+              title={t('shell.workspace.monitorHudTitle')}
               className="tm-full inline-flex min-w-0 items-center gap-2 overflow-hidden rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-text-secondary hover:bg-hover"
             >
               <span className="shrink-0">
@@ -498,7 +503,7 @@ export function SessionWorkspace({
                 </span>
               )}
               <span className="tm-disk shrink-0">
-                盘 <strong className="text-text-primary">{diskPct.toFixed(0)}%</strong>
+                {t('shell.workspace.disk')} <strong className="text-text-primary">{diskPct.toFixed(0)}%</strong>
               </span>
               <span className="tm-net shrink-0 text-teal-accent">
                 ↓{formatRate(telemetry.colabRxKBps)}
@@ -525,7 +530,7 @@ export function SessionWorkspace({
                 onDrawerOpenChange(true);
                 onDrawerTabChange('monitor');
               }}
-              title="打开系统监控"
+              title={t('shell.workspace.openMonitor')}
               className="tm-compact shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-text-secondary hover:bg-hover"
             >
               <Activity className="h-3 w-3" />
@@ -544,7 +549,7 @@ export function SessionWorkspace({
                   onDrawerTabChange('files');
                 }
               }}
-              title="呼出/收起 SFTP 文件侧边栏"
+              title={t('shell.workspace.toggleFilesSidebar')}
               className={`inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] transition-colors ${
                 drawerOpen && drawerTab === 'files'
                   ? 'bg-amber-soft text-amber-accent'
@@ -558,7 +563,7 @@ export function SessionWorkspace({
               <button
                 type="button"
                 onClick={() => startDriveMount(accountId, sessionName)}
-                title={session.driveMounted ? '重新挂载 Google Drive' : '挂载 Google Drive'}
+                title={session.driveMounted ? t('shell.workspace.remountGoogleDrive') : t('shell.workspace.mountGoogleDrive')}
                 className={`inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] transition-colors ${
                   session.driveMounted
                     ? 'bg-teal-soft text-teal-accent'
@@ -573,8 +578,8 @@ export function SessionWorkspace({
               type="button"
               disabled={!session || session.remoteOnly}
               onClick={() => handleSelectSplitMode(splitMode === 'horizontal' ? 'none' : 'horizontal')}
-              title="左右分屏"
-              aria-label="左右分屏"
+              title={t('shell.drawer.splitHorizontal')}
+              aria-label={t('shell.drawer.splitHorizontal')}
               className={`flex h-6 w-6 items-center justify-center rounded transition-colors disabled:opacity-40 ${
                 splitMode === 'horizontal'
                   ? 'bg-amber-soft text-amber-accent'
@@ -587,8 +592,8 @@ export function SessionWorkspace({
               type="button"
               disabled={!session || session.remoteOnly}
               onClick={() => handleSelectSplitMode(splitMode === 'vertical' ? 'none' : 'vertical')}
-              title="上下分屏"
-              aria-label="上下分屏"
+              title={t('shell.drawer.splitVertical')}
+              aria-label={t('shell.drawer.splitVertical')}
               className={`flex h-6 w-6 items-center justify-center rounded transition-colors disabled:opacity-40 ${
                 splitMode === 'vertical'
                   ? 'bg-amber-soft text-amber-accent'
@@ -601,7 +606,7 @@ export function SessionWorkspace({
               type="button"
               disabled={!session}
               onClick={() => void handleOpenWeb()}
-              title="打开网页版 Colab"
+              title={t('shell.common.openWeb')}
               className="flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-text-primary disabled:opacity-40"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -610,7 +615,7 @@ export function SessionWorkspace({
               type="button"
               disabled={!session}
               onClick={() => restartKernel(accountId, sessionName)}
-              title="重启内核"
+              title={t('shell.common.restartKernel')}
               className="flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-amber-accent disabled:opacity-40"
             >
               <RotateCcw className="h-3 w-3" />
@@ -619,7 +624,7 @@ export function SessionWorkspace({
               type="button"
               disabled={!session}
               onClick={() => stopSession(accountId, sessionName)}
-              title="停止会话"
+              title={t('shell.common.stopSession')}
               className="flex h-6 w-6 items-center justify-center rounded bg-danger-soft text-danger hover:opacity-85 disabled:opacity-40"
             >
               <Square className="h-3 w-3" />
@@ -632,7 +637,7 @@ export function SessionWorkspace({
           {!session ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs text-text-muted">
               <TerminalIcon className="h-8 w-8 opacity-40" />
-              <div>会话 {sessionName} 已停止或不存在</div>
+              <div>{t('shell.workspace.sessionMissing', { name: sessionName })}</div>
             </div>
           ) : activeDeploy && !primaryTermId ? (
             /* Netcatty-style centered deployment progress card */
@@ -659,14 +664,14 @@ export function SessionWorkspace({
                       onClick={() => onOpenDeployLog(activeDeploy)}
                       className="rounded-lg border border-[#2e3746] px-2.5 py-1.5 text-text-secondary hover:bg-hover hover:text-text-primary"
                     >
-                      显示日志
+                      {t('shell.workspace.showLog')}
                     </button>
                     <button
                       type="button"
                       onClick={() => void cancelDeployment(activeDeploy.deployId)}
                       className="rounded-lg border border-[#2e3746] px-2.5 py-1.5 text-text-secondary hover:bg-danger-soft hover:text-danger"
                     >
-                      取消
+                      {t('shell.workspace.cancel')}
                     </button>
                   </div>
                 </div>
@@ -674,13 +679,13 @@ export function SessionWorkspace({
                   <div className="h-full w-2/3 animate-pulse rounded-full bg-amber-accent" />
                 </div>
                 <div className="flex items-center justify-between text-xs text-text-muted">
-                  <span className="truncate">{activeDeploy.phase || '正在执行部署阶段…'}</span>
+                  <span className="truncate">{activeDeploy.phase || t('shell.workspace.deploying')}</span>
                   <button
                     type="button"
                     onClick={() => void handleOpenTerminal()}
                     className="shrink-0 text-amber-accent hover:underline"
                   >
-                    直接进入终端
+                    {t('shell.workspace.enterTerminal')}
                   </button>
                 </div>
               </div>
@@ -692,33 +697,33 @@ export function SessionWorkspace({
                   {sessionName}
                 </div>
                 <p className="text-text-secondary">
-                  该会话由外部创建（云端占用），接管后即可打开 SSH 终端、浏览文件与转发端口。
+                  {t('shell.workspace.remoteOnlyDesc')}
                 </p>
                 <button
                   type="button"
                   onClick={() => adoptSession(accountId, session.endpoint ?? sessionName, sessionName)}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-accent px-4 font-semibold text-[#111419] hover:opacity-90"
                 >
-                  接管远端会话
+                  {t('shell.workspace.adoptRemoteSession')}
                 </button>
               </div>
             </div>
           ) : isDesktopMode && !isLiveMode && !effectivePrimaryTermId ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs">
               <RefreshCw className="h-5 w-5 animate-spin text-amber-accent" />
-              <div className="font-medium text-text-primary">等待本地后端就绪…</div>
+              <div className="font-medium text-text-primary">{t('shell.workspace.waitingBackend')}</div>
             </div>
           ) : !splitOpen && primaryTerminated && !effectivePrimaryTermId ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-xs">
               <TerminalIcon className="h-7 w-7 text-text-muted opacity-60" />
-              <div className="font-medium text-text-primary">终端进程已终止</div>
+              <div className="font-medium text-text-primary">{t('shell.workspace.terminalExited')}</div>
               <button
                 type="button"
                 onClick={() => void handleOpenTerminal()}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-soft px-4 font-medium text-teal-accent hover:bg-teal-accent/25"
               >
                 <TerminalIcon className="h-3.5 w-3.5" />
-                打开新终端
+                {t('shell.workspace.openNewTerminal')}
               </button>
             </div>
           ) : splitOpen ? (
@@ -733,7 +738,7 @@ export function SessionWorkspace({
                 <TerminalPanel
                   terminalId={effectivePrimaryTermId}
                   pendingSession={{ accountId, sessionName }}
-                  connectError={autoConnectFailed ? 'SSH 通道建立失败' : null}
+                  connectError={autoConnectFailed ? t('shell.workspace.sshConnectFailed') : null}
                   onRetryConnect={() => void handleOpenTerminal()}
                   onTerminated={handleTerminated}
                   compactHeader
@@ -746,7 +751,7 @@ export function SessionWorkspace({
                 <TerminalPanel
                   terminalId={secondaryTermId}
                   pendingSession={{ accountId, sessionName }}
-                  connectError={secondaryConnectFailed ? 'SSH 通道建立失败' : null}
+                  connectError={secondaryConnectFailed ? t('shell.workspace.sshConnectFailed') : null}
                   onRetryConnect={() => void handleOpenTerminal(splitMode)}
                   onTerminated={handleTerminated}
                   compactHeader
@@ -761,7 +766,7 @@ export function SessionWorkspace({
               <TerminalPanel
                 terminalId={effectivePrimaryTermId}
                 pendingSession={{ accountId, sessionName }}
-                connectError={autoConnectFailed ? 'SSH 通道建立失败' : null}
+                connectError={autoConnectFailed ? t('shell.workspace.sshConnectFailed') : null}
                 onRetryConnect={() => void handleOpenTerminal()}
                 onTerminated={handleTerminated}
                 compactHeader

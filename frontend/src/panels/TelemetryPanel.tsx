@@ -11,6 +11,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { useDemo } from '../demo/mockStore';
+import { useT } from '../i18n';
 import { McpConfigModal } from '../modals/McpConfigModal';
 
 const MAX_HISTORY = 24;
@@ -99,6 +100,7 @@ function Sparkline({
 }
 
 export function TelemetryPanel() {
+  const t = useT();
   const { telemetry, activeAccount, activeSession, settings } = useDemo();
   const [mcpConfigOpen, setMcpConfigOpen] = useState(false);
 
@@ -182,16 +184,16 @@ export function TelemetryPanel() {
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                 telemetry.colabOnline ? 'bg-teal-accent' : 'bg-danger'
               }`}
-              title={telemetry.colabOnline ? 'Colab 在线' : 'Colab 离线'}
+              title={telemetry.colabOnline ? t('panels.telemetry.colabOnline') : t('panels.telemetry.colabOffline')}
             />
             <span className="truncate font-mono text-xs font-medium text-text-primary">
-              {activeSession?.name ?? '未选择会话'}
+              {activeSession?.name ?? t('panels.telemetry.noSession')}
             </span>
           </div>
           {accelMismatch ? (
             <span
               className="inline-flex shrink-0 items-center gap-1 rounded bg-danger-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-danger"
-              title={`请求规格 ${telemetry.requestedAccelerator}，实际分配 ${activeSession?.accelerator ?? telemetry.gpuName}`}
+              title={t('panels.telemetry.accelMismatchTitle', { requested: telemetry.requestedAccelerator ?? '', actual: activeSession?.accelerator ?? telemetry.gpuName ?? '' })}
             >
               <AlertTriangle className="h-2.5 w-2.5" />
               {telemetry.requestedAccelerator}→{activeSession?.accelerator ?? '?'}
@@ -222,8 +224,8 @@ export function TelemetryPanel() {
                 <Sparkline values={cpuSeries} max={100} color={levelColor(telemetry.cpuPercent, '#60a5fa')} />
               </div>
               <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-text-muted">
-                <span>{telemetry.pythonVersion ? `Py ${telemetry.pythonVersion}` : telemetry.colabOnline ? '在线' : '离线'}</span>
-                <span className="tabular-nums">{cpuSeries.length > 1 ? `${cpuSeries.length}p` : '采样'}</span>
+                <span>{telemetry.pythonVersion ? `Py ${telemetry.pythonVersion}` : telemetry.colabOnline ? t('panels.telemetry.online') : t('panels.telemetry.offline')}</span>
+                <span className="tabular-nums">{cpuSeries.length > 1 ? `${cpuSeries.length}p` : t('panels.telemetry.sampling')}</span>
               </div>
             </div>
 
@@ -253,7 +255,7 @@ export function TelemetryPanel() {
                 )}
               </div>
               <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-text-muted tabular-nums">
-                <span>{telemetry.gpuAvailable ? `核 ${telemetry.gpuUtilPercent}%` : '—'}</span>
+                <span>{telemetry.gpuAvailable ? t('panels.telemetry.gpuUtil', { percent: telemetry.gpuUtilPercent }) : '—'}</span>
                 <span>
                   {telemetry.gpuAvailable ? `/${(telemetry.gpuMemTotalMB / 1024).toFixed(0)}G` : ''}
                 </span>
@@ -263,7 +265,7 @@ export function TelemetryPanel() {
             {/* RAM Tile */}
             <div className="rounded-md bg-raised/75 px-2 py-1.5">
               <div className="flex items-baseline justify-between gap-1 text-[11px]">
-                <span className="text-text-muted">内存</span>
+                <span className="text-text-muted">{t('panels.telemetry.ram')}</span>
                 <span
                   className={`font-mono font-semibold tabular-nums ${
                     memPct >= 90 ? 'text-danger' : 'text-text-primary'
@@ -289,7 +291,7 @@ export function TelemetryPanel() {
             {/* Disk Tile */}
             <div className="rounded-md bg-raised/75 px-2 py-1.5">
               <div className="flex items-baseline justify-between gap-1 text-[11px]">
-                <span className="text-text-muted">硬盘</span>
+                <span className="text-text-muted">{t('panels.telemetry.disk')}</span>
                 <span
                   className={`font-mono font-semibold tabular-nums ${
                     diskPct >= 90 ? 'text-danger' : 'text-text-primary'
@@ -334,12 +336,12 @@ export function TelemetryPanel() {
               title={activeSession?.mountPath}
             >
               <HardDrive className="h-2.5 w-2.5" />
-              {activeSession?.driveMounted ? 'Drive OK' : '未挂 Drive'}
+              {activeSession?.driveMounted ? 'Drive OK' : t('panels.telemetry.driveUnmounted')}
             </span>
             {activeAccount && (
               <span
                 className="ml-auto rounded bg-canvas px-1.5 py-0.5 font-mono tabular-nums text-amber-accent"
-                title={`${activeAccount.email} · 余额 ${activeAccount.usage.paidComputeUnitsBalance.toFixed(2)} CU`}
+                title={t('panels.telemetry.balanceTitle', { email: activeAccount.email, balance: activeAccount.usage.paidComputeUnitsBalance.toFixed(2) })}
               >
                 {cuRate.toFixed(2)} CU/h
               </span>
@@ -365,8 +367,8 @@ export function TelemetryPanel() {
                 ) : (
                   <Wifi className="h-3 w-3 shrink-0 text-text-muted" />
                 )}
-                <span className="truncate" title={telemetry.proxyActive ? settings.proxyUrl : '直连 Colab 服务'}>
-                  {telemetry.proxyActive ? `代理 ${settings.proxyUrl}` : '直连 Colab 服务'}
+                <span className="truncate" title={telemetry.proxyActive ? settings.proxyUrl : t('panels.telemetry.direct')}>
+                  {telemetry.proxyActive ? t('panels.telemetry.proxy', { url: settings.proxyUrl }) : t('panels.telemetry.direct')}
                 </span>
               </div>
             </div>
@@ -392,25 +394,25 @@ export function TelemetryPanel() {
                 setMcpConfigOpen(true);
               }
             }}
-            title={mcp?.discoveryFile ? `点击打开 MCP 配置向导 · ${mcp.discoveryFile}` : '点击查看不同 Agent 的 MCP 配置向导'}
+            title={mcp?.discoveryFile ? t('panels.telemetry.mcpConfigTitleWithFile', { file: mcp.discoveryFile }) : t('panels.telemetry.mcpConfigTitle')}
             className="flex cursor-pointer flex-col gap-1.5 rounded-md bg-raised/75 px-2.5 py-2 transition-colors hover:bg-hover/65 focus-visible:outline-2 focus-visible:outline-amber-accent"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5">
                 <Server className="h-3.5 w-3.5 shrink-0 text-amber-accent" />
                 <span className="shrink-0 whitespace-nowrap text-xs font-medium text-text-primary">
-                  MCP 服务
+                  {t('panels.telemetry.mcpService')}
                 </span>
                 <span
                   className={`inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
                     mcpRunning ? 'bg-teal-soft text-teal-accent' : 'bg-canvas text-text-muted'
                   }`}
                 >
-                  {mcpRunning ? '运行中' : '未启用'}
+                  {mcpRunning ? t('panels.telemetry.running') : t('panels.telemetry.disabled')}
                 </span>
               </div>
               <span className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] text-amber-accent">
-                配置
+                {t('panels.telemetry.configure')}
                 <ChevronRight className="h-3 w-3" />
               </span>
             </div>
@@ -418,7 +420,7 @@ export function TelemetryPanel() {
             <div className="flex items-center justify-between gap-2 font-mono text-[10.5px] text-text-secondary tabular-nums">
               <span className="truncate">
                 {mcp?.toolCount ?? 0}T · {mcp?.requestCount ?? 0}R · {mcpClients.length}
-                {mcpInitialized && mcpClients.length === 0 ? ' (匿名)' : ''}C
+                {mcpInitialized && mcpClients.length === 0 ? t('panels.telemetry.anonymous') : ''}C
               </span>
               <span className="truncate text-text-muted" title={mcp?.lastMethod}>
                 {mcp?.lastMethod ?? '—'}
@@ -439,7 +441,7 @@ export function TelemetryPanel() {
                 ))}
                 {!mcp?.discoveryReady && (
                   <span className="rounded bg-amber-soft px-1.5 py-0.5 text-[10px] text-amber-accent">
-                    发现文件未写入
+                    {t('panels.telemetry.discoveryNotWritten')}
                   </span>
                 )}
               </div>

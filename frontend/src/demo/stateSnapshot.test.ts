@@ -63,6 +63,7 @@ const SAMPLE_SETTINGS: AppSettings = {
   terminalFallbackFont: 'PingFang SC',
   terminalFontSize: 12.5,
   showWelcomePage: false,
+    language: 'system',
 };
 
 const SAMPLE_ACCOUNT: Account = {

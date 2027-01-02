@@ -5,6 +5,7 @@ import { ModalDialog } from '../components/ModalDialog';
 import { Select } from '../components/Select';
 import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
+import { useLanguage, useT } from '../i18n';
 
 const TERMINAL_FONTS = [
   'JetBrains Mono',
@@ -44,6 +45,8 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalProps) {
+  const t = useT();
+  const language = useLanguage();
   const { settings, updateSettings } = useDemo();
   const bridge = getPlatformBridge();
   const [proxyUrl, setProxyUrl] = useState(settings.proxyUrl);
@@ -129,7 +132,7 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
     ...new Set(
       [...installedFonts, ...TERMINAL_FONTS, terminalFont, terminalFallbackFont].filter(Boolean),
     ),
-  ].sort((a, b) => a.localeCompare(b));
+  ].sort((a, b) => a.localeCompare(b, language));
 
   const handleCheckUpdates = async () => {
     setCheckingUpdate(true);
@@ -142,14 +145,26 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
         return;
       }
       if (res.status === 'up-to-date') {
-        setCheckFeedback(`已是最新版本${res.currentVersion ? ` (v${res.currentVersion})` : ''}`);
+        setCheckFeedback(
+          res.currentVersion
+            ? t('modals.settings.upToDateWithVersion', { version: res.currentVersion })
+            : t('modals.settings.upToDate'),
+        );
       } else if (res.status === 'disabled') {
-        setCheckFeedback('开发模式下未启用自动更新');
+        setCheckFeedback(t('modals.settings.devUpdateDisabled'));
       } else {
-        setCheckFeedback(`检查失败：${res.message || '网络异常'}`);
+        setCheckFeedback(
+          t('modals.settings.checkFailed', {
+            message: res.message || t('modals.settings.networkError'),
+          }),
+        );
       }
     } catch (err) {
-      setCheckFeedback(`检查失败：${err instanceof Error ? err.message : '网络异常'}`);
+      setCheckFeedback(
+        t('modals.settings.checkFailed', {
+          message: err instanceof Error ? err.message : t('modals.settings.networkError'),
+        }),
+      );
     } finally {
       setCheckingUpdate(false);
     }
@@ -181,13 +196,13 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
   return (
     <ModalDialog
       open={open}
-      title="工作台设置"
-      subtitle="配置代理、Colab CLI 路径、默认挂载点、授权浏览器与 SSH 终端环境。"
+      title={t('modals.settings.title')}
+      subtitle={t('modals.settings.subtitle')}
       onClose={onClose}
     >
       <form onSubmit={handleSave} className="space-y-4">
         <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-text-secondary">应用内代理覆盖（留空则继承系统环境变量）</label>
+          <label className="block text-xs font-medium text-text-secondary">{t('modals.settings.proxyLabel')}</label>
           <input
             type="text"
             value={proxyUrl}
@@ -199,7 +214,7 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-text-secondary">colab 可执行文件路径</label>
+            <label className="block text-xs font-medium text-text-secondary">{t('modals.settings.colabBinaryLabel')}</label>
             <input
               type="text"
               value={colabBinaryPath}
@@ -208,7 +223,7 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
             />
           </div>
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-text-secondary">默认 Drive 挂载路径</label>
+            <label className="block text-xs font-medium text-text-secondary">{t('modals.settings.defaultMountPathLabel')}</label>
             <input
               type="text"
               value={defaultMountPath}
@@ -219,22 +234,22 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
         </div>
 
         <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-text-secondary">Google 授权浏览器策略</label>
+          <label className="block text-xs font-medium text-text-secondary">{t('modals.settings.authBrowserLabel')}</label>
           <Select
             value={authBrowserMode}
             onChange={(value) => setAuthBrowserMode(value as 'electron' | 'chrome')}
             options={[
-              { value: 'electron', label: 'Electron 内置隔离分区（默认，清理 Electron UA）' },
-              { value: 'chrome', label: '独立外部 Chrome / Chromium 配置目录（遇风控或 Passkey 时回退）' },
+              { value: 'electron', label: t('modals.settings.authBrowserElectron') },
+              { value: 'chrome', label: t('modals.settings.authBrowserChrome') },
             ]}
           />
         </div>
 
         <div className="space-y-3 rounded-md border border-white/5 bg-canvas/50 p-3">
-          <div className="text-xs font-medium text-text-primary">SSH 终端环境</div>
+          <div className="text-xs font-medium text-text-primary">{t('modals.settings.sshTerminalSection')}</div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-text-secondary">默认 Shell</label>
+              <label className="block text-xs font-medium text-text-secondary">{t('modals.settings.defaultShell')}</label>
               <Select
                 value={terminalShell}
                 onChange={(value) => setTerminalShell(value as 'zsh' | 'bash')}
@@ -245,7 +260,7 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
               />
             </div>
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-text-secondary">Locale（LANG / LC_ALL）</label>
+              <label className="block text-xs font-medium text-text-secondary">{t('modals.settings.localeLabel')}</label>
               <input
                 type="text"
                 value={terminalLocale}
@@ -257,7 +272,7 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-text-secondary">终端字体</label>
+              <label className="block text-xs font-medium text-text-secondary">{t('modals.settings.terminalFont')}</label>
               <Select
                 value={terminalFont}
                 onChange={setTerminalFont}
@@ -267,20 +282,20 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
             </div>
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-text-secondary">
-                Fallback 字体（中文等缺字回退）
+                {t('modals.settings.fallbackFontLabel')}
               </label>
               <Select
                 value={terminalFallbackFont}
                 onChange={setTerminalFallbackFont}
                 options={[
-                  { value: '', label: '无（不指定）' },
+                  { value: '', label: t('modals.settings.noFallbackFont') },
                   ...availableFonts.map((font) => ({ value: font, label: font })),
                 ]}
                 filterable
               />
             </div>
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-text-secondary">终端字号（8–40 px）</label>
+              <label className="block text-xs font-medium text-text-secondary">{t('modals.settings.terminalFontSizeLabel')}</label>
               <input
                 type="number"
                 min={8}
@@ -294,8 +309,8 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
           </div>
           <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
             <div>
-              <div className="font-medium text-text-primary">缺少 zsh 时静默安装</div>
-              <div className="text-[11px] text-text-muted">在远端 Colab VM 上通过 apt-get 自动安装 zsh</div>
+              <div className="font-medium text-text-primary">{t('modals.settings.autoInstallZshTitle')}</div>
+              <div className="text-[11px] text-text-muted">{t('modals.settings.autoInstallZshDesc')}</div>
             </div>
             <input
               type="checkbox"
@@ -306,8 +321,8 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
           </label>
           <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
             <div>
-              <div className="font-medium text-text-primary">缺少 Oh My Zsh 时静默安装</div>
-              <div className="text-[11px] text-text-muted">无人值守安装到远端 ~/.oh-my-zsh，不覆盖已有 .zshrc</div>
+              <div className="font-medium text-text-primary">{t('modals.settings.autoInstallOhMyZshTitle')}</div>
+              <div className="text-[11px] text-text-muted">{t('modals.settings.autoInstallOhMyZshDesc')}</div>
             </div>
             <input
               type="checkbox"
@@ -319,7 +334,7 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
           <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
             <div>
               <div className="font-medium text-text-primary">zsh-syntax-highlighting</div>
-              <div className="text-[11px] text-text-muted">开启 zsh 命令语法高亮（自动安装插件到远端 ~/.oh-my-zsh/custom/plugins）</div>
+              <div className="text-[11px] text-text-muted">{t('modals.settings.syntaxHighlightingDesc')}</div>
             </div>
             <input
               type="checkbox"
@@ -331,7 +346,7 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
           <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
             <div>
               <div className="font-medium text-text-primary">zsh-autosuggestions</div>
-              <div className="text-[11px] text-text-muted">根据历史命令显示灰色自动建议</div>
+              <div className="text-[11px] text-text-muted">{t('modals.settings.autosuggestionsDesc')}</div>
             </div>
             <input
               type="checkbox"
@@ -342,8 +357,8 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
           </label>
           <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
             <div>
-              <div className="font-medium text-text-primary">robbyrussell 主题</div>
-              <div className="text-[11px] text-text-muted">设置 ZSH_THEME=&quot;robbyrussell&quot;</div>
+              <div className="font-medium text-text-primary">{t('modals.settings.robbyrussellTitle')}</div>
+              <div className="text-[11px] text-text-muted">{t('modals.settings.robbyrussellDesc')}</div>
             </div>
             <input
               type="checkbox"
@@ -356,9 +371,9 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
 
         <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
           <div>
-            <div className="font-medium text-text-primary">启动时显示欢迎页</div>
+            <div className="font-medium text-text-primary">{t('modals.settings.showWelcomeTitle')}</div>
             <div className="text-[11px] text-text-muted">
-              开启：启动不恢复上次终端标签，在欢迎页选择活动会话打开；关闭：恢复上次未关闭的终端标签
+              {t('modals.settings.showWelcomeDesc')}
             </div>
           </div>
           <input
@@ -371,8 +386,8 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
 
         <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
           <div>
-            <div className="font-medium text-text-primary">自动转发新发现的远端端口</div>
-            <div className="text-[11px] text-text-muted">默认关闭；开启后检测到新监听端口时自动映射至 127.0.0.1</div>
+            <div className="font-medium text-text-primary">{t('modals.settings.autoForwardTitle')}</div>
+            <div className="text-[11px] text-text-muted">{t('modals.settings.autoForwardDesc')}</div>
           </div>
           <input
             type="checkbox"
@@ -385,9 +400,11 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
         {bridge.isDesktop && (
           <div className="flex items-center justify-between gap-3 rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
             <div className="min-w-0">
-              <div className="font-medium text-text-primary">应用版本与更新</div>
+              <div className="font-medium text-text-primary">{t('modals.settings.appUpdateTitle')}</div>
               <div className="text-[11px] text-text-muted">
-                {appVersion ? `当前版本 v${appVersion}` : '桌面端应用'}
+                {appVersion
+                  ? t('modals.settings.currentVersion', { version: appVersion })
+                  : t('modals.settings.desktopApp')}
                 {checkFeedback ? ` · ${checkFeedback}` : ''}
               </div>
             </div>
@@ -400,12 +417,12 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
               {checkingUpdate ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-accent" />
-                  检查中…
+                  {t('modals.settings.checkingUpdates')}
                 </>
               ) : (
                 <>
                   <RefreshCw className="h-3.5 w-3.5" />
-                  检查更新
+                  {t('modals.settings.checkUpdates')}
                 </>
               )}
             </button>
@@ -418,13 +435,13 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
             onClick={onClose}
             className="h-8 rounded-md px-3 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
           >
-            取消
+            {t('modals.settings.cancel')}
           </button>
           <button
             type="submit"
             className="h-8 rounded-md bg-amber-accent px-3.5 text-xs font-semibold text-[#111419] transition-opacity hover:opacity-90"
           >
-            保存设置
+            {t('modals.settings.saveSettings')}
           </button>
         </div>
       </form>

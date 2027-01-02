@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { FileEntry } from '../api/types';
 import { useDemo } from '../demo/mockStore';
+import { useT } from '../i18n';
 
 function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return '';
@@ -30,6 +31,7 @@ interface FileTreePanelProps {
 }
 
 export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
+  const t = useT();
   const {
     isLiveMode,
     isDesktopMode,
@@ -166,10 +168,10 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
           a.download = entry.name;
           a.click();
           URL.revokeObjectURL(objUrl);
-          pushToast({ title: `开始下载 ${entry.name}`, detail: entry.path, tone: 'success' });
+          pushToast({ title: t('panels.fileTree.downloadStarted', { name: entry.name }), detail: entry.path, tone: 'success' });
         })
         .catch((err) => {
-          pushToast({ title: `下载失败：${entry.name}`, detail: String(err), tone: 'error' });
+          pushToast({ title: t('panels.fileTree.downloadFailed', { name: entry.name }), detail: String(err), tone: 'error' });
         });
       return;
     }
@@ -181,13 +183,13 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
     a.download = entry.name;
     a.click();
     URL.revokeObjectURL(url);
-    pushToast({ title: `开始下载 ${entry.name}`, detail: entry.path, tone: 'success' });
+    pushToast({ title: t('panels.fileTree.downloadStarted', { name: entry.name }), detail: entry.path, tone: 'success' });
     closeMenu();
   };
 
   const handleCopyPath = (entry: FileEntry) => {
     navigator.clipboard?.writeText(entry.path).catch(() => {});
-    pushToast({ title: '已复制远端路径', detail: entry.path, tone: 'info' });
+    pushToast({ title: t('panels.fileTree.pathCopied'), detail: entry.path, tone: 'info' });
     closeMenu();
   };
 
@@ -277,7 +279,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
           )}
           <button
             type="button"
-            aria-label={`${entry.name} 的操作菜单`}
+            aria-label={t('panels.fileTree.actionsMenu', { name: entry.name })}
             onClick={(e) => {
               e.stopPropagation();
               const rect = e.currentTarget.getBoundingClientRect();
@@ -323,8 +325,8 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
                 type="button"
                 disabled={!isLiveMode || !activeSession || activeSession.remoteOnly}
                 onClick={() => fileInputRef.current?.click()}
-                title="上传本地文件到 /content"
-                aria-label="上传本地文件到 /content"
+                title={t('panels.fileTree.uploadToContent')}
+                aria-label={t('panels.fileTree.uploadToContent')}
                 className="flex h-6 w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-hover hover:text-amber-accent disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Upload className="h-3 w-3" />
@@ -334,8 +336,8 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
             <button
               type="button"
               onClick={simulateUpload}
-              title="模拟上传演示文件到 /content/workspace"
-              aria-label="模拟上传演示文件到 /content/workspace"
+              title={t('panels.fileTree.simulateUpload')}
+              aria-label={t('panels.fileTree.simulateUpload')}
               className="flex h-6 w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-hover hover:text-amber-accent"
             >
               <Upload className="h-3 w-3" />
@@ -344,7 +346,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
           <button
             type="button"
             onClick={refreshFiles}
-            title="刷新目录"
+            title={t('panels.fileTree.refreshDir')}
             className="flex h-6 w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
           >
             <RefreshCw className="h-3 w-3" />
@@ -373,8 +375,8 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
         {fileTree.length === 0 ? (
           <div className="px-3 py-6 text-center text-[11px] text-text-muted">
             {(isLiveMode || isDesktopMode) && (!activeSession || activeSession.remoteOnly)
-              ? '选择运行中的会话后将自动加载 /content 目录'
-              : '目录为空，可拖入文件上传或点击右上角刷新'}
+              ? t('panels.fileTree.selectSessionHint')
+              : t('panels.fileTree.emptyHint')}
           </div>
         ) : (
           fileTree.map((entry) => renderNode(entry, 0))
@@ -382,7 +384,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
       </div>
 
       <div className="bg-[#151920] px-3 py-2 text-center text-[11px] text-text-muted">
-        拖入本地文件上传 · 右键或点 ⋯ 下载
+        {t('panels.fileTree.dropFooter')}
       </div>
 
       {/* Invisible anchor + native popover context menu */}
@@ -399,7 +401,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
             >
               <Eye className="h-3.5 w-3.5 text-amber-accent" />
-              预览文件
+              {t('panels.fileTree.previewFile')}
             </button>
             <button
               type="button"
@@ -407,7 +409,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
             >
               <Download className="h-3.5 w-3.5 text-teal-accent" />
-              下载文件
+              {t('panels.fileTree.downloadFile')}
             </button>
           </>
         )}
@@ -417,7 +419,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
         >
           <Copy className="h-3.5 w-3.5 text-text-secondary" />
-          复制路径
+          {t('panels.fileTree.copyPath')}
         </button>
         <button
           type="button"
@@ -428,7 +430,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
         >
           <RefreshCw className="h-3.5 w-3.5 text-text-secondary" />
-          刷新目录
+          {t('panels.fileTree.refreshDir')}
         </button>
         {menuEntry && !menuEntry.isDriveRoot && (
           <>
@@ -442,7 +444,7 @@ export function FileTreePanel({ onOpenPreview }: FileTreePanelProps) {
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-danger transition-colors hover:bg-danger-soft"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              删除
+              {t('panels.fileTree.delete')}
             </button>
           </>
         )}

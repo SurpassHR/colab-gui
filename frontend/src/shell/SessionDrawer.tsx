@@ -35,6 +35,7 @@ import { TelemetryPanel } from '../panels/TelemetryPanel';
 import { DEPLOY_STATUS_LABELS, isTerminalDeploymentStatus } from '../panels/DeployLogPanel';
 import { NewFolderModal } from '../modals/NewFolderModal';
 import { FileTypeBadge, findDirEntries, formatBytes, getFileTypeMeta } from './fileMeta';
+import { useT } from '../i18n';
 
 export type DrawerTabId = 'files' | 'ports' | 'deploy' | 'history' | 'monitor' | 'notes';
 export type TerminalSplitMode = 'none' | 'horizontal' | 'vertical';
@@ -99,6 +100,7 @@ export function SessionDrawer({
     refreshFiles,
     pushToast,
   } = useDemo();
+  const t = useT();
 
   const [currentPath, setCurrentPath] = useState('/content');
   const [history, setHistory] = useState<string[]>(['/content']);
@@ -377,7 +379,7 @@ export function SessionDrawer({
   const handleDownloadEntry = (entry: FileEntry) => {
     setContextMenu(null);
     if (entry.type !== 'file') {
-      pushToast({ title: '暂不支持下载目录', detail: entry.path, tone: 'warning' });
+      pushToast({ title: t('shell.drawer.downloadDirUnsupported'), detail: entry.path, tone: 'warning' });
       return;
     }
     if (isLiveMode && apiClient && activeAccount && activeSession) {
@@ -392,10 +394,10 @@ export function SessionDrawer({
           a.download = entry.name;
           a.click();
           URL.revokeObjectURL(objUrl);
-          pushToast({ title: `开始下载 ${entry.name}`, detail: entry.path, tone: 'success' });
+          pushToast({ title: t('shell.drawer.downloadStarted', { name: entry.name }), detail: entry.path, tone: 'success' });
         })
         .catch((err) => {
-          pushToast({ title: `下载失败：${entry.name}`, detail: String(err), tone: 'error' });
+          pushToast({ title: t('shell.drawer.downloadFailed', { name: entry.name }), detail: String(err), tone: 'error' });
         });
       return;
     }
@@ -407,12 +409,12 @@ export function SessionDrawer({
     a.download = entry.name;
     a.click();
     URL.revokeObjectURL(url);
-    pushToast({ title: `开始下载 ${entry.name}`, detail: entry.path, tone: 'success' });
+    pushToast({ title: t('shell.drawer.downloadStarted', { name: entry.name }), detail: entry.path, tone: 'success' });
   };
 
   const handleCopyEntryPath = (entry: FileEntry) => {
     void navigator.clipboard?.writeText(entry.path).catch(() => {});
-    pushToast({ title: '已复制远端路径', detail: entry.path, tone: 'info' });
+    pushToast({ title: t('shell.drawer.copiedRemotePath'), detail: entry.path, tone: 'info' });
     setContextMenu(null);
   };
 
@@ -528,16 +530,16 @@ export function SessionDrawer({
 
   const handleCopyPath = () => {
     navigator.clipboard?.writeText(currentPath).catch(() => {});
-    pushToast({ title: '已复制远端路径', detail: currentPath, tone: 'info' });
+    pushToast({ title: t('shell.drawer.copiedRemotePath'), detail: currentPath, tone: 'info' });
   };
 
   const drawerTabs: Array<{ id: DrawerTabId; icon: React.ReactNode; label: string }> = [
-    { id: 'files', icon: <Folder className="h-3.5 w-3.5" />, label: 'SFTP 文件' },
-    { id: 'ports', icon: <Globe className="h-3.5 w-3.5" />, label: '端口转发' },
-    { id: 'deploy', icon: <Rocket className="h-3.5 w-3.5" />, label: '应用模板' },
-    { id: 'history', icon: <Clock className="h-3.5 w-3.5" />, label: '部署与 MCP 历史' },
-    { id: 'monitor', icon: <Activity className="h-3.5 w-3.5" />, label: '系统监控 HUD' },
-    { id: 'notes', icon: <FileText className="h-3.5 w-3.5" />, label: '会话笔记' },
+    { id: 'files', icon: <Folder className="h-3.5 w-3.5" />, label: t('shell.common.sftpFiles') },
+    { id: 'ports', icon: <Globe className="h-3.5 w-3.5" />, label: t('shell.common.portsForwarding') },
+    { id: 'deploy', icon: <Rocket className="h-3.5 w-3.5" />, label: t('shell.common.templates') },
+    { id: 'history', icon: <Clock className="h-3.5 w-3.5" />, label: t('shell.drawer.historyTab') },
+    { id: 'monitor', icon: <Activity className="h-3.5 w-3.5" />, label: t('shell.drawer.monitorTab') },
+    { id: 'notes', icon: <FileText className="h-3.5 w-3.5" />, label: t('shell.drawer.notesTab') },
   ];
 
   const toggleTreeDirectory = (entry: FileEntry) => {
@@ -634,11 +636,11 @@ export function SessionDrawer({
         role="separator"
         tabIndex={0}
         aria-orientation="vertical"
-        aria-label="调整侧边栏宽度"
+        aria-label={t('shell.drawer.resizeLabel')}
         aria-valuemin={280}
         aria-valuemax={620}
         aria-valuenow={width}
-        title="拖拽调整宽度（双击还原，支持方向键）"
+        title={t('shell.drawer.resizeTitle')}
         onPointerDown={handleResizePointerDown}
         onPointerMove={handleResizePointerMove}
         onPointerUp={handleResizePointerUp}
@@ -680,8 +682,8 @@ export function SessionDrawer({
           <button
             type="button"
             onClick={onExpandSftp}
-            title="展开为全屏 SFTP 视图"
-            aria-label="展开为全屏 SFTP 视图"
+            title={t('shell.drawer.expandFullSftp')}
+            aria-label={t('shell.drawer.expandFullSftp')}
             className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
           >
             <Maximize2 className="h-3.5 w-3.5" />
@@ -689,8 +691,8 @@ export function SessionDrawer({
           <button
             type="button"
             onClick={() => onSelectSplitMode(splitMode === 'horizontal' ? 'none' : 'horizontal')}
-            title="左右分屏"
-            aria-label="左右分屏"
+            title={t('shell.drawer.splitHorizontal')}
+            aria-label={t('shell.drawer.splitHorizontal')}
             className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
               splitMode === 'horizontal'
                 ? 'bg-amber-soft text-amber-accent'
@@ -702,8 +704,8 @@ export function SessionDrawer({
           <button
             type="button"
             onClick={() => onSelectSplitMode(splitMode === 'vertical' ? 'none' : 'vertical')}
-            title="上下分屏"
-            aria-label="上下分屏"
+            title={t('shell.drawer.splitVertical')}
+            aria-label={t('shell.drawer.splitVertical')}
             className={`flex h-7 w-7 items-center justify-center rounded transition-colors ${
               splitMode === 'vertical'
                 ? 'bg-amber-soft text-amber-accent'
@@ -715,8 +717,8 @@ export function SessionDrawer({
           <button
             type="button"
             onClick={onToggleSide}
-            title={`切换停靠到${side === 'left' ? '右侧' : '左侧'}`}
-            aria-label="切换侧边栏停靠方向"
+            title={t('shell.drawer.toggleDockTo', { side: side === 'left' ? t('shell.drawer.right') : t('shell.drawer.left') })}
+            aria-label={t('shell.drawer.toggleSideAria')}
             className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
           >
             <ArrowLeftRight className="h-3.5 w-3.5" />
@@ -724,8 +726,8 @@ export function SessionDrawer({
           <button
             type="button"
             onClick={onClose}
-            title="收起侧边栏"
-            aria-label="收起侧边栏"
+            title={t('shell.drawer.collapseSidebar')}
+            aria-label={t('shell.drawer.collapseSidebar')}
             className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
           >
             <X className="h-3.5 w-3.5" />
@@ -753,7 +755,7 @@ export function SessionDrawer({
                 setHistIdx(nextIdx);
                 setCurrentPath(history[nextIdx]);
               }}
-              title="后退"
+              title={t('shell.drawer.back')}
               className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-hover disabled:opacity-35"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
@@ -766,7 +768,7 @@ export function SessionDrawer({
                 setHistIdx(nextIdx);
                 setCurrentPath(history[nextIdx]);
               }}
-              title="前进"
+              title={t('shell.drawer.forward')}
               className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-hover disabled:opacity-35"
             >
               <ChevronRight className="h-3.5 w-3.5" />
@@ -774,7 +776,7 @@ export function SessionDrawer({
             <button
               type="button"
               onClick={() => navigateTo('/content')}
-              title="回到 /content"
+              title={t('shell.drawer.homeContent')}
               className="ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-hover"
             >
               <Home className="h-3.5 w-3.5" />
@@ -815,8 +817,8 @@ export function SessionDrawer({
                 <button
                   type="button"
                   onClick={onSyncFromTerminal}
-                  title="终端 → 目录：将终端当前路径同步到侧边栏"
-                  aria-label="终端 → 目录"
+                  title={t('shell.drawer.syncTerminalTitle')}
+                  aria-label={t('shell.drawer.syncTerminalAria')}
                   className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
                 >
                   <FolderDown className="h-3.5 w-3.5" />
@@ -826,8 +828,8 @@ export function SessionDrawer({
                 <button
                   type="button"
                   onClick={() => onCdInTerminal(currentPath)}
-                  title="目录 → 终端：在终端执行 cd 到当前目录"
-                  aria-label="目录 → 终端"
+                  title={t('shell.drawer.cdTerminalTitle')}
+                  aria-label={t('shell.drawer.cdTerminalAria')}
                   className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
                 >
                   <Terminal className="h-3.5 w-3.5" />
@@ -839,8 +841,8 @@ export function SessionDrawer({
               <button
                 type="button"
                 onClick={handleCopyPath}
-                title="复制当前路径"
-                aria-label="复制当前路径"
+                title={t('shell.drawer.copyPath')}
+                aria-label={t('shell.drawer.copyPath')}
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <Copy className="h-3.5 w-3.5" />
@@ -849,8 +851,8 @@ export function SessionDrawer({
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
-                title="列表视图"
-                aria-label="列表视图"
+                title={t('shell.drawer.listView')}
+                aria-label={t('shell.drawer.listView')}
                 className={`flex h-7 w-7 items-center justify-center rounded ${
                   viewMode === 'list' ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                 }`}
@@ -860,8 +862,8 @@ export function SessionDrawer({
               <button
                 type="button"
                 onClick={() => setViewMode('tree')}
-                title="树形视图"
-                aria-label="树形视图"
+                title={t('shell.drawer.treeView')}
+                aria-label={t('shell.drawer.treeView')}
                 className={`flex h-7 w-7 items-center justify-center rounded ${
                   viewMode === 'tree' ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                 }`}
@@ -871,8 +873,8 @@ export function SessionDrawer({
               <button
                 type="button"
                 onClick={() => setSearchOpen((v) => !v)}
-                title="过滤当前目录"
-                aria-label="过滤当前目录"
+                title={t('shell.drawer.filterDir')}
+                aria-label={t('shell.drawer.filterDir')}
                 className={`flex h-7 w-7 items-center justify-center rounded ${
                   searchOpen ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                 }`}
@@ -882,8 +884,8 @@ export function SessionDrawer({
               <button
                 type="button"
                 onClick={() => setCreatingFolder(true)}
-                title="新建目录"
-                aria-label="新建目录"
+                title={t('shell.drawer.newFolder')}
+                aria-label={t('shell.drawer.newFolder')}
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
@@ -892,8 +894,8 @@ export function SessionDrawer({
                 <button
                   type="button"
                   onClick={() => handleDeletePaths(selectedEntries.map((entry) => entry.path))}
-                  title={`删除选中 (${selectedEntries.length})`}
-                  aria-label={`删除选中 (${selectedEntries.length})`}
+                  title={t('shell.drawer.deleteSelected', { count: selectedEntries.length })}
+                  aria-label={t('shell.drawer.deleteSelected', { count: selectedEntries.length })}
                   className="flex h-7 w-7 items-center justify-center rounded text-danger hover:bg-danger-soft"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -902,8 +904,8 @@ export function SessionDrawer({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                title="上传文件到当前目录"
-                aria-label="上传文件到当前目录"
+                title={t('shell.drawer.uploadToDir')}
+                aria-label={t('shell.drawer.uploadToDir')}
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <Upload className="h-3.5 w-3.5" />
@@ -911,8 +913,8 @@ export function SessionDrawer({
               <button
                 type="button"
                 onClick={() => setShowHidden((v) => !v)}
-                title={showHidden ? '隐藏 dotfile' : '显示隐藏文件'}
-                aria-label={showHidden ? '隐藏 dotfile' : '显示隐藏文件'}
+                title={showHidden ? t('shell.drawer.hideDotfiles') : t('shell.drawer.showHidden')}
+                aria-label={showHidden ? t('shell.drawer.hideDotfiles') : t('shell.drawer.showHidden')}
                 className={`flex h-7 w-7 items-center justify-center rounded ${
                   showHidden ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
                 }`}
@@ -925,8 +927,8 @@ export function SessionDrawer({
                   refreshFiles();
                   if (isLiveMode) void loadDir(currentPath);
                 }}
-                title="刷新目录"
-                aria-label="刷新目录"
+                title={t('shell.drawer.refreshDir')}
+                aria-label={t('shell.drawer.refreshDir')}
                 className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -937,7 +939,7 @@ export function SessionDrawer({
               onClick={onExpandSftp}
               className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium text-amber-accent hover:bg-amber-soft"
             >
-              双栏
+              {t('shell.drawer.dualPane')}
             </button>
           </div>
 
@@ -954,7 +956,7 @@ export function SessionDrawer({
                     setSearchOpen(false);
                   }
                 }}
-                placeholder="过滤当前目录文件名… (Esc 关闭)"
+                placeholder={t('shell.drawer.filterFilesPlaceholder')}
                 className="h-7 w-full rounded-md bg-canvas px-2.5 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-amber-accent"
               />
             </div>
@@ -984,7 +986,7 @@ export function SessionDrawer({
           >
             {isDragOver && (
               <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-canvas/75 text-xs font-medium text-amber-accent">
-                {dragPathsRef.current.length > 0 ? '松开移动到 ' : '松开上传到 '}
+                {dragPathsRef.current.length > 0 ? t('shell.drawer.dropToMove') : t('shell.drawer.dropToUpload')}
                 {currentPath}
               </div>
             )}
@@ -996,28 +998,28 @@ export function SessionDrawer({
                       onClick={() => toggleSort('name')}
                       className="df-name cursor-pointer whitespace-nowrap px-2.5 py-2 font-medium hover:text-text-primary"
                     >
-                      名称{sortArrow('name')}
+                      {t('shell.drawer.colName')}{sortArrow('name')}
                     </th>
                     <th
                       onClick={() => toggleSort('mtime')}
                       className="df-mtime cursor-pointer whitespace-nowrap px-1.5 py-2 font-medium hover:text-text-primary"
                     >
-                      修改时间{sortArrow('mtime')}
+                      {t('shell.drawer.colMtime')}{sortArrow('mtime')}
                     </th>
                     <th
                       onClick={() => toggleSort('size')}
                       className="df-size cursor-pointer whitespace-nowrap px-1.5 py-2 text-right font-medium hover:text-text-primary"
                     >
-                      大小{sortArrow('size')}
+                      {t('shell.drawer.colSize')}{sortArrow('size')}
                     </th>
                     <th
                       onClick={() => toggleSort('type')}
                       className="df-type cursor-pointer whitespace-nowrap px-1.5 py-2 font-medium hover:text-text-primary"
                     >
-                      类型{sortArrow('type')}
+                      {t('shell.drawer.colType')}{sortArrow('type')}
                     </th>
                     <th className="df-owner whitespace-nowrap px-2 py-2 font-medium">
-                      所有者
+                      {t('shell.drawer.colOwner')}
                     </th>
                   </tr>
                 </thead>
@@ -1105,7 +1107,7 @@ export function SessionDrawer({
                   {sortedEntries.length === 0 && (
                     <tr>
                       <td colSpan={5} className="px-3 py-8 text-center text-xs text-text-muted">
-                        当前目录为空或没有匹配项
+                        {t('shell.drawer.emptyDir')}
                       </td>
                     </tr>
                   )}
@@ -1118,8 +1120,8 @@ export function SessionDrawer({
 
           <div className="flex h-7 shrink-0 items-center justify-between border-t border-[#252c38] bg-[#151920] px-2.5 font-mono text-[10.5px] text-text-muted">
             <span>
-              {sortedEntries.length} 个项目
-              {selectedEntries.length > 0 ? ` · 已选 ${selectedEntries.length} 项` : ''}
+              {t('shell.drawer.itemsCount', { count: sortedEntries.length })}
+              {selectedEntries.length > 0 ? t('shell.drawer.selectedCount', { count: selectedEntries.length }) : ''}
             </span>
             <span className="ml-2 truncate">{currentPath}</span>
           </div>
@@ -1140,7 +1142,7 @@ export function SessionDrawer({
 
       {activeTab === 'deploy' && (
         <div className="workbench-scroll flex-1 space-y-2 overflow-y-auto p-3 text-xs">
-          <div className="text-text-muted">可用应用模板（{templates.length}）</div>
+          <div className="text-text-muted">{t('shell.drawer.availableTemplates', { count: templates.length })}</div>
           {templates.map((tpl) => (
             <div key={tpl.id} className="space-y-1.5 rounded-lg bg-raised/70 p-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -1159,7 +1161,7 @@ export function SessionDrawer({
                 onClick={() => onOpenNewSession(accountId, tpl.id)}
                 className="h-7 w-full rounded-md bg-amber-soft font-medium text-amber-accent hover:bg-amber-accent/25"
               >
-                新建会话并部署
+                {t('shell.vaults.newSessionAndDeploy')}
               </button>
             </div>
           ))}
@@ -1170,11 +1172,11 @@ export function SessionDrawer({
         <div className="workbench-scroll flex-1 space-y-3 overflow-y-auto p-3 text-xs">
           <div>
             <div className="mb-1.5 font-medium text-text-primary">
-              当前会话部署记录 ({sessionDeploys.length})
+              {t('shell.drawer.sessionDeploymentsTitle', { count: sessionDeploys.length })}
             </div>
             {sessionDeploys.length === 0 ? (
               <div className="rounded-lg bg-canvas px-3 py-4 text-center text-text-muted">
-                暂无部署记录
+                {t('shell.drawer.noDeployments')}
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -1211,11 +1213,14 @@ export function SessionDrawer({
           </div>
 
           <div className="border-t border-[#252c38] pt-3">
-            <div className="mb-1.5 font-medium text-text-primary">MCP 最近调用</div>
+            <div className="mb-1.5 font-medium text-text-primary">{t('shell.drawer.mcpRecentCalls')}</div>
             <div className="rounded-lg bg-canvas p-2.5 font-mono text-[11px] text-text-secondary">
-              <div>方法: {telemetry.mcp?.lastMethod ?? '—'}</div>
+              <div>{t('shell.drawer.lastMethod', { method: telemetry.mcp?.lastMethod ?? '—' })}</div>
               <div className="mt-1 text-text-muted">
-                累计请求: {telemetry.mcp?.requestCount ?? 0} · 工具: {telemetry.mcp?.toolCount ?? 0}
+                {t('shell.drawer.mcpCounts', {
+                  requests: telemetry.mcp?.requestCount ?? 0,
+                  tools: telemetry.mcp?.toolCount ?? 0,
+                })}
               </div>
             </div>
           </div>
@@ -1225,13 +1230,13 @@ export function SessionDrawer({
       {activeTab === 'notes' && (
         <div className="flex flex-1 flex-col gap-2 p-3 text-xs">
           <div className="flex items-center justify-between">
-            <span className="font-medium text-text-primary">{sessionName} 备忘笔记</span>
-            <span className="text-[10.5px] text-text-muted">本地自动保存</span>
+            <span className="font-medium text-text-primary">{t('shell.drawer.notesTitle', { name: sessionName })}</span>
+            <span className="text-[10.5px] text-text-muted">{t('shell.drawer.notesAutosave')}</span>
           </div>
           <textarea
             value={notes}
             onChange={(e) => handleNotesChange(e.target.value)}
-            placeholder="记录训练参数、路径或常用命令…"
+            placeholder={t('shell.drawer.notesPlaceholder')}
             className="flex-1 resize-none rounded-lg bg-canvas p-2.5 font-mono text-xs leading-5 text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-amber-accent"
           />
         </div>
@@ -1267,7 +1272,7 @@ export function SessionDrawer({
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
               >
                 <Eye className="h-3.5 w-3.5 text-amber-accent" />
-                打开文件
+                {t('shell.drawer.openFile')}
               </button>
               <button
                 type="button"
@@ -1276,7 +1281,7 @@ export function SessionDrawer({
                 className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
               >
                 <Download className="h-3.5 w-3.5 text-teal-accent" />
-                下载文件
+                {t('shell.drawer.downloadFile')}
               </button>
             </>
           )}
@@ -1292,7 +1297,7 @@ export function SessionDrawer({
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
             >
               <Folder className="h-3.5 w-3.5 text-amber-accent" />
-              打开目录
+              {t('shell.drawer.openFolder')}
             </button>
           )}
           <button
@@ -1302,7 +1307,7 @@ export function SessionDrawer({
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-text-primary transition-colors hover:bg-hover"
           >
             <Copy className="h-3.5 w-3.5 text-text-secondary" />
-            复制路径
+            {t('shell.drawer.copyEntryPath')}
           </button>
           <button
             type="button"
@@ -1315,7 +1320,7 @@ export function SessionDrawer({
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-danger transition-colors hover:bg-danger-soft disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            {contextTargets.length > 1 ? `删除选中 (${contextTargets.length})` : '删除'}
+            {contextTargets.length > 1 ? t('shell.drawer.deleteSelected', { count: contextTargets.length }) : t('shell.drawer.delete')}
           </button>
         </div>
       )}

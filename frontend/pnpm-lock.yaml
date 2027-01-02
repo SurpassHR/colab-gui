@@ -50,6 +50,9 @@ importers:
       '@codemirror/lang-yaml':
         specifier: ^6.1.4
         version: 6.1.4
+      '@codemirror/search':
+        specifier: ^6.7.3
+        version: 6.7.3
       '@codemirror/state':
         specifier: ^6.7.6
         version: 6.7.6

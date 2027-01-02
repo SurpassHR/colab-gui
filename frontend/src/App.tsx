@@ -2,6 +2,7 @@ import { Component, type ReactNode, useCallback, useEffect, useRef, useState } f
 import { X } from 'lucide-react';
 import type { AppSettings, DeploymentInfo, FileEntry, UpdateStatus } from './api/types';
 import { DemoProvider, useDemo } from './demo/mockStore';
+import { getLanguage, t, useT } from './i18n';
 import { getPlatformBridge } from './platform/bridge';
 import { DeployLogPanel } from './panels/DeployLogPanel';
 import { AddAccountModal } from './modals/AddAccountModal';
@@ -80,6 +81,7 @@ function Workbench() {
     terminalFocus,
     terminateSessionTerminals,
   } = useDemo();
+  const tr = useT();
 
   const [initialShell] = useState<PersistedShellState>(() => loadShellState());
   const [activeTab, setActiveTab] = useState<WorkspaceTab>({ kind: 'vaults' });
@@ -163,7 +165,7 @@ function Workbench() {
   );
 
   const openDeployLogTab = useCallback((deploy: DeploymentInfo) => {
-    const title = `部署 · ${deploy.templateName}`;
+    const title = tr('app.deployTabTitle', { name: deploy.templateName });
     setLastClosedDeploy(null);
     setOpenDeployTabs((prev) =>
       prev.some((t) => t.deployId === deploy.deployId)
@@ -171,7 +173,7 @@ function Workbench() {
         : [...prev, { deployId: deploy.deployId, title }],
     );
     setActiveTab({ kind: 'deploy-log', deployId: deploy.deployId, title });
-  }, []);
+  }, [tr]);
 
   const closeDeployTab = useCallback((deployId: string) => {
     const closing = openDeployTabsRef.current.find((t) => t.deployId === deployId);
@@ -193,7 +195,7 @@ function Workbench() {
         return;
       }
     }
-    const latest = [...deployments].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    const latest = [...deployments].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt, getLanguage()))[0];
     if (latest) openDeployLogTab(latest);
   }, [deployments, lastClosedDeploy, openDeployLogTab]);
 
@@ -440,7 +442,7 @@ function Workbench() {
         status={updateStatus}
         onUpdate={() => {
           void getPlatformBridge().downloadUpdate().then((ok) => {
-            if (!ok) setUpdateStatus({ state: 'error', message: '无法开始下载更新' });
+            if (!ok) setUpdateStatus({ state: 'error', message: t('app.updateDownloadFailed') });
           });
         }}
         onOpenRelease={(url) => {
@@ -448,7 +450,7 @@ function Workbench() {
         }}
         onRetry={() => {
           void getPlatformBridge().downloadUpdate().then((ok) => {
-            if (!ok) setUpdateStatus({ state: 'error', message: '无法开始下载更新' });
+            if (!ok) setUpdateStatus({ state: 'error', message: t('app.updateDownloadFailed') });
           });
         }}
         onDismiss={() => {
@@ -462,27 +464,27 @@ function Workbench() {
       {/* Toast stack */}
       {toasts.length > 0 && (
         <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-32px)] flex-col gap-2">
-          {toasts.map((t) => (
+          {toasts.map((toast) => (
             <div
-              key={t.id}
+              key={toast.id}
               className={`pointer-events-auto flex items-start justify-between gap-2 rounded-lg px-3 py-2.5 shadow-xl ${
-                t.tone === 'success'
+                toast.tone === 'success'
                   ? 'bg-[#182426]'
-                  : t.tone === 'error'
+                  : toast.tone === 'error'
                     ? 'bg-[#291b1e]'
-                    : t.tone === 'warning'
+                    : toast.tone === 'warning'
                       ? 'bg-[#272116]'
                       : 'bg-raised'
               }`}
             >
               <div className="min-w-0">
-                <div className="text-xs font-medium text-text-primary">{t.title}</div>
-                {t.detail && <div className="mt-0.5 text-[11px] text-text-secondary">{t.detail}</div>}
+                <div className="text-xs font-medium text-text-primary">{toast.title}</div>
+                {toast.detail && <div className="mt-0.5 text-[11px] text-text-secondary">{toast.detail}</div>}
               </div>
               <button
                 type="button"
-                onClick={() => dismissToast(t.id)}
-                aria-label="关闭通知"
+                onClick={() => dismissToast(toast.id)}
+                aria-label={t('common.dismiss')}
                 className="shrink-0 rounded p-0.5 text-text-muted hover:text-text-primary"
               >
                 <X className="h-3.5 w-3.5" />
@@ -506,7 +508,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
     if (this.state.error) {
       return (
         <div className="flex h-screen w-screen flex-col items-center justify-center gap-3 bg-canvas p-6 text-center text-text-primary">
-          <div className="text-sm font-medium">界面渲染发生错误</div>
+          <div className="text-sm font-medium">{t('app.renderError')}</div>
           <div className="max-w-xl break-all font-mono text-xs text-text-secondary">
             {this.state.error.message}
           </div>
@@ -515,7 +517,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
             onClick={() => window.location.reload()}
             className="rounded-md bg-amber-accent px-3.5 py-2 text-xs font-semibold text-[#111419]"
           >
-            重新加载
+            {t('app.reload')}
           </button>
         </div>
       );

@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { RefreshCw, Terminal, Trash2 } from 'lucide-react';
 import { useDemo } from '../demo/mockStore';
+import { useT } from '../i18n';
 
 const terminalCwdMap = new Map<string, string>();
 const LAST_CWD_PREFIX = 'colab-gui:last-cwd:';
@@ -222,6 +223,7 @@ export function TerminalPanel({
   onTerminated,
   onOpenSessionTerminal,
 }: TerminalPanelProps) {
+  const t = useT();
   const {
     isLiveMode,
     isDesktopMode,
@@ -483,14 +485,14 @@ export function TerminalPanel({
       ws.onerror = () => {
         if (!disposed) {
           clearInstantPromptIfActive();
-          term.writeln('\r\n\x1b[31m[colab-gui] 终端 WebSocket 连接出错，请点击右上角「重连」或重新打开终端\x1b[0m');
+          term.writeln(`\r\n\x1b[31m${t('panels.terminal.wsError')}\x1b[0m`);
         }
       };
       ws.onclose = (evt) => {
         if (!disposed) {
           setWsStatus('disconnected');
           const detail = evt.reason ? `code=${evt.code}, reason=${evt.reason}` : `code=${evt.code}`;
-          term.writeln(`\r\n\x1b[90m[colab-gui] 连接已断开 (${detail}，后端终端进程仍保留，刷新或点击重连可恢复)\x1b[0m`);
+          term.writeln(`\r\n\x1b[90m${t('panels.terminal.wsDisconnected', { detail })}\x1b[0m`);
         }
       };
 
@@ -544,8 +546,8 @@ export function TerminalPanel({
     terminalCwdMap.set(terminalId, mockCwd);
     const makePrompt = () => `\x1b[36mroot@${sessionLabel}\x1b[0m:\x1b[33m${mockCwd}\x1b[0m# `;
 
-    term.writeln(`\x1b[90m[colab-gui] 已通过复用 SSH 通道连接 (${acct?.email ?? activeAccount?.email ?? '—'} / ${sessionLabel})\x1b[0m`);
-    term.writeln(`\x1b[90m[colab-gui] 后端已启用 256 KB 环形输出缓冲，刷新界面可原样重连\x1b[0m`);
+    term.writeln(`\x1b[90m${t('panels.terminal.connectedViaSsh', { email: acct?.email ?? activeAccount?.email ?? '—', session: sessionLabel })}\x1b[0m`);
+    term.writeln(`\x1b[90m${t('panels.terminal.ringBufferEnabled')}\x1b[0m`);
     term.writeln('');
     term.writeln(`${makePrompt()}nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader`);
     if (gpuLabel === 'CPU') {
@@ -559,7 +561,7 @@ export function TerminalPanel({
         ? '\x1b[32mdrive/\x1b[0m  workspace/  checkpoints/  logs/  README.md'
         : 'workspace/  checkpoints/  logs/  README.md',
     );
-    term.writeln('\x1b[90m提示：输入 help、cd <dir>、pwd、ls、nvidia-smi、df -h 或 serve 8000 体验互动\x1b[0m');
+    term.writeln(`\x1b[90m${t('panels.terminal.demoHint')}\x1b[0m`);
     term.write(makePrompt());
 
     let line = '';
@@ -567,7 +569,7 @@ export function TerminalPanel({
       const cmd = cmdRaw.trim();
       if (!cmd) return;
       if (cmd === 'help') {
-        term.writeln('可用演示命令: help, cd <dir>, ls, pwd, nvidia-smi, df -h, serve <port>, clear');
+        term.writeln(t('panels.terminal.demoCommands'));
       } else if (cmd === 'pwd') {
         term.writeln(mockCwd);
       } else if (cmd === 'cd' || cmd.startsWith('cd ')) {
@@ -597,9 +599,9 @@ export function TerminalPanel({
         const port = match ? Number(match[1]) : 8000;
         addPortRef.current(port, 'python3 http.server');
         term.writeln(`\x1b[32mServing HTTP on 0.0.0.0 port ${port} (http://127.0.0.1:${port}/) ...\x1b[0m`);
-        term.writeln(`\x1b[33m[colab-gui] 已自动发现端口 ${port}，可在「端口转发」面板一键转发到本机\x1b[0m`);
+        term.writeln(`\x1b[33m${t('panels.terminal.portDiscovered', { port })}\x1b[0m`);
       } else {
-        term.writeln(`[mock shell] 已执行: ${cmd}`);
+        term.writeln(t('panels.terminal.mockExecuted', { cmd }));
       }
     };
 
@@ -671,8 +673,8 @@ export function TerminalPanel({
         <div className="workbench-scroll flex h-full flex-col items-center justify-center overflow-y-auto bg-[#101318] p-6 text-text-primary">
           <div className="w-full max-w-xl space-y-4">
             <div className="text-center">
-              <h2 className="text-base font-semibold text-text-primary">欢迎使用 Colab GUI</h2>
-              <p className="mt-1 text-xs text-text-secondary">选择一个当前活动的会话打开 SSH 终端</p>
+              <h2 className="text-base font-semibold text-text-primary">{t('panels.terminal.welcomeTitle')}</h2>
+              <p className="mt-1 text-xs text-text-secondary">{t('panels.terminal.welcomeSubtitle')}</p>
             </div>
             <div className="space-y-2">
               {activeSessions.map(({ account, session }) => {
@@ -703,7 +705,7 @@ export function TerminalPanel({
                     </div>
                     <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-teal-soft px-2.5 py-1 text-xs font-medium text-teal-accent">
                       <Terminal className="h-3.5 w-3.5" />
-                      {openingKey === key ? '正在连接…' : '打开终端'}
+                      {openingKey === key ? t('panels.terminal.connecting') : t('panels.terminal.openTerminal')}
                     </span>
                   </button>
                 );
@@ -717,8 +719,8 @@ export function TerminalPanel({
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-[#101318] p-4 text-center text-xs text-text-muted">
         <p>
           {(isLiveMode || isDesktopMode)
-            ? '当前没有活动会话，请先在左侧账号面板创建或接管会话。'
-            : '该终端会话已结束，可从左侧账号会话面板重新打开。'}
+            ? t('panels.terminal.noActiveSession')
+            : t('panels.terminal.sessionEnded')}
         </p>
       </div>
     );
@@ -768,15 +770,15 @@ export function TerminalPanel({
           >
             {isPending
               ? connectError
-                ? `连接失败 · ${connectError}`
-                : '即时提示 · 后台连接中'
+                ? t('panels.terminal.connectFailed', { error: connectError })
+                : t('panels.terminal.instantConnecting')
               : effectiveStatus === 'reconnecting'
-                ? '正在重连…'
+                ? t('panels.terminal.reconnecting')
                 : effectiveStatus === 'exited'
-                  ? '已断开'
+                  ? t('panels.terminal.disconnected')
                   : compactHeader
-                    ? `已连接 · 256 KB 缓冲`
-                    : '256 KB 缓冲 · 刷新保留'}
+                    ? t('panels.terminal.connectedCompact')
+                    : t('panels.terminal.bufferPersisted')}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -788,7 +790,7 @@ export function TerminalPanel({
                 className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-teal-soft px-2 text-teal-accent transition-colors hover:bg-teal-accent/25"
               >
                 <RefreshCw className="h-3 w-3" />
-                重试连接
+                {t('panels.terminal.retryConnect')}
               </button>
             ) : null
           ) : (
@@ -797,10 +799,10 @@ export function TerminalPanel({
                 type="button"
                 onClick={() => info && simulateTerminalReconnect(info.id)}
                 className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
-                title={isLiveMode ? '从后端环形缓冲区重新连接此终端' : '模拟断线后从后端环形缓冲区重连'}
+                title={isLiveMode ? t('panels.terminal.reconnectTitle') : t('panels.terminal.reconnectDemoTitle')}
               >
                 <RefreshCw className={`h-3 w-3 ${effectiveStatus === 'reconnecting' ? 'animate-spin text-amber-accent' : ''}`} />
-                {isLiveMode ? '重连' : '重连演示'}
+                {isLiveMode ? t('panels.terminal.reconnect') : t('panels.terminal.reconnectDemo')}
               </button>
               <button
                 type="button"
@@ -810,10 +812,10 @@ export function TerminalPanel({
                   onTerminated?.(info.id);
                 }}
                 className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger"
-                title="显式终止远端 shell 进程（区别于折叠/关闭标签）"
+                title={t('panels.terminal.terminateTitle')}
               >
                 <Trash2 className="h-3 w-3" />
-                终止
+                {t('panels.terminal.terminate')}
               </button>
             </>
           )}

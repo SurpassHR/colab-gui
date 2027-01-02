@@ -1,14 +1,55 @@
 import type { DockviewApi, SerializedDockview } from 'dockview';
 import type { PanelKind } from '../api/types';
+import { t } from '../i18n';
 
 export const LAYOUT_STORAGE_KEY = 'colab-gui:demo-layout:v12';
 
 export const PANEL_META: Record<PanelKind, { id: string; title: string; label: string }> = {
-  accounts: { id: 'panel-accounts', title: '账号与会话', label: '账号与会话' },
-  files: { id: 'panel-files', title: '远端文件', label: '远端文件树' },
-  terminal: { id: 'panel-terminal-1', title: 'SSH 终端', label: '交互式终端' },
-  telemetry: { id: 'panel-telemetry', title: '资源与网络', label: '状态监控' },
-  ports: { id: 'panel-ports', title: '端口转发', label: '端口转发' },
+  accounts: {
+    id: 'panel-accounts',
+    get title() {
+      return t('shell.panels.accountsTitle');
+    },
+    get label() {
+      return t('shell.panels.accountsLabel');
+    },
+  },
+  files: {
+    id: 'panel-files',
+    get title() {
+      return t('shell.panels.filesTitle');
+    },
+    get label() {
+      return t('shell.panels.filesLabel');
+    },
+  },
+  terminal: {
+    id: 'panel-terminal-1',
+    get title() {
+      return t('shell.panels.terminalTitle');
+    },
+    get label() {
+      return t('shell.panels.terminalLabel');
+    },
+  },
+  telemetry: {
+    id: 'panel-telemetry',
+    get title() {
+      return t('shell.panels.telemetryTitle');
+    },
+    get label() {
+      return t('shell.panels.telemetryLabel');
+    },
+  },
+  ports: {
+    id: 'panel-ports',
+    get title() {
+      return t('shell.panels.portsTitle');
+    },
+    get label() {
+      return t('shell.panels.portsLabel');
+    },
+  },
 };
 
 export const PANEL_MIN_SIZE: Record<PanelKind, { minimumWidth: number; minimumHeight?: number }> = {
@@ -42,7 +83,7 @@ export function applyPreset(api: DockviewApi): void {
   const terminal = api.addPanel({
     id: PANEL_META.terminal.id,
     component: 'terminal',
-    title: 'SSH 终端',
+    title: PANEL_META.terminal.title,
     tabComponent: 'panelTab',
     params: { terminalId: '' },
     position: { referencePanel: files, direction: 'right' },

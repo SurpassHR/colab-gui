@@ -1,5 +1,6 @@
 import type { FileEntry } from '../api/types';
 import { DemoProvider } from '../demo/mockStore';
+import { useT } from '../i18n';
 import { FilePreviewPanel } from '../panels/FilePreviewPanel';
 
 function parseEntry(params: URLSearchParams): FileEntry | null {
@@ -18,6 +19,7 @@ function parseEntry(params: URLSearchParams): FileEntry | null {
 }
 
 export function FileWindow() {
+  const t = useT();
   const params = new URLSearchParams(window.location.search);
   const accountId = params.get('accountId') ?? '';
   const sessionName = params.get('sessionName') ?? '';
@@ -32,7 +34,7 @@ export function FileWindow() {
             isMac ? 'pl-20' : 'pl-3'
           } pr-3`}
         >
-          <span className="truncate font-mono text-text-secondary">{entry?.name ?? '文件预览'}</span>
+          <span className="truncate font-mono text-text-secondary">{entry?.name ?? t('panels.fileWindow.title')}</span>
           {entry && <span className="truncate font-mono">{entry.path}</span>}
         </div>
         <div className="min-h-0 flex-1 overflow-hidden">
@@ -40,7 +42,7 @@ export function FileWindow() {
             <FilePreviewPanel entry={entry} accountId={accountId} sessionName={sessionName} />
           ) : (
             <div className="flex h-full items-center justify-center px-4 text-xs text-text-muted">
-              缺少文件参数，无法打开预览窗口。
+              {t('panels.fileWindow.missingParams')}
             </div>
           )}
         </div>

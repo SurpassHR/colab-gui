@@ -9,6 +9,7 @@ import {
   sanitizeChromeUserAgent,
 } from './authWindow';
 import { type BackendHandle, startLocalBackend } from './backendManager';
+import { resolveLanguage, translateDesktop, type UiLanguage } from './i18n';
 import { setupAutoUpdater } from './updater';
 
 // Enable native Wayland support on Linux (including Niri compositor)
@@ -22,7 +23,17 @@ let backendPromise: Promise<BackendHandle> | null = null;
 let mainWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
 const fileWindows = new Map<string, BrowserWindow>();
+const templateWindows = new Map<string, BrowserWindow>();
 let allowQuit = false;
+let languageSetting: UiLanguage | 'system' = 'system';
+
+function uiLanguage(): UiLanguage {
+  return resolveLanguage(languageSetting === 'system' ? undefined : languageSetting, app.getLocale());
+}
+
+function dt(key: Parameters<typeof translateDesktop>[1]): string {
+  return translateDesktop(uiLanguage(), key);
+}
 let quitPromptOpen = false;
 const recentAuthLaunches = new Map<string, number>();
 
@@ -93,7 +104,7 @@ async function openAccountBrowserWindow(
     const win = new BrowserWindow({
       width: 560,
       height: 740,
-      title: 'Google 账号隔离授权窗口',
+      title: dt('authWindow.title'),
       backgroundColor: '#13161b',
       ...(appIconPath ? { icon: appIconPath } : {}),
       webPreferences: {
@@ -333,7 +344,21 @@ function registerIPC() {
     },
   );
 
+  ipcMain.handle(
+    'colab:open-template-window',
+    async (_evt, opts: { templateId: string; name?: string }) => {
+      await openTemplateWindow(opts);
+      return true;
+    },
+  );
+
   ipcMain.handle('colab:settings-updated', (_evt, nextSettings: unknown) => {
+    if (nextSettings && typeof nextSettings === 'object') {
+      const language = (nextSettings as { language?: unknown }).language;
+      if (language === 'system' || language === 'zh-CN' || language === 'en-US') {
+        languageSetting = language;
+      }
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('colab:settings-updated', nextSettings);
     }
@@ -382,11 +407,11 @@ function registerIPC() {
     const filePath = path.resolve(rawFilePath);
     const stat = await fs.promises.stat(filePath);
     if (!stat.isFile()) {
-      throw new Error('只能上传普通文件');
+      throw new Error(dt('error.onlyRegularFile'));
     }
     const maxBytes = 200 * 1024 * 1024;
     if (stat.size > maxBytes) {
-      throw new Error('文件超过 200 MB，请使用终端工具传输');
+      throw new Error(dt('error.fileTooLarge'));
     }
     const buf = await fs.promises.readFile(filePath);
     return {
@@ -402,7 +427,7 @@ function registerIPC() {
       const targetDir = path.resolve(opts.targetDir || os.homedir());
       const safeName = path.basename(opts.fileName || 'download');
       if (!safeName || safeName === '.' || safeName === '..') {
-        throw new Error('无效的文件名');
+        throw new Error(dt('error.invalidFileName'));
       }
       const dest = path.join(targetDir, safeName);
       await fs.promises.writeFile(dest, Buffer.from(opts.bytes));
@@ -428,7 +453,7 @@ async function openSettingsWindow(): Promise<void> {
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 15 } }
       : { frame: false }),
     backgroundColor: '#13161b',
-    title: '设置 — Colab GUI',
+    title: dt('settingsWindow.title'),
     ...(appIconPath ? { icon: appIconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -491,7 +516,7 @@ async function openFileWindow(opts: {
     minWidth: 720,
     minHeight: 520,
     ...(process.platform === 'darwin'
-      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 15 } }
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 10 } }
       : {}),
     backgroundColor: '#101318',
     title: `${opts.entry.name} — Colab GUI`,
@@ -517,6 +542,52 @@ async function openFileWindow(opts: {
   if (opts.entry.size !== undefined) query.size = String(opts.entry.size);
   if (opts.entry.modifiedAt) query.modifiedAt = opts.entry.modifiedAt;
 
+  const devUrl = process.env.COLAB_GUI_DEV_URL;
+  if (devUrl) {
+    const parsed = new URL(devUrl);
+    for (const [k, v] of Object.entries(query)) parsed.searchParams.set(k, v);
+    await win.loadURL(parsed.toString());
+  } else if (app.isPackaged) {
+    await win.loadFile(path.join(process.resourcesPath, 'frontend', 'index.html'), { query });
+  } else {
+    const distHtml = path.resolve(__dirname, '../../frontend/dist/index.html');
+    await win.loadFile(distHtml, { query });
+  }
+}
+
+async function openTemplateWindow(opts: { templateId: string; name?: string }): Promise<void> {
+  const templateId = opts.templateId;
+  const existing = templateWindows.get(templateId);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.focus();
+    return;
+  }
+
+  const appIconPath = getAppIconPath();
+  const win = new BrowserWindow({
+    width: 1000,
+    height: 800,
+    minWidth: 720,
+    minHeight: 520,
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 10 } }
+      : {}),
+    backgroundColor: '#101318',
+    title: `${opts.name || templateId} — Colab GUI`,
+    ...(appIconPath ? { icon: appIconPath } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  templateWindows.set(templateId, win);
+  win.on('closed', () => {
+    if (templateWindows.get(templateId) === win) templateWindows.delete(templateId);
+  });
+
+  const query: Record<string, string> = { window: 'template', templateId };
   const devUrl = process.env.COLAB_GUI_DEV_URL;
   if (devUrl) {
     const parsed = new URL(devUrl);
@@ -566,6 +637,10 @@ async function createMainWindow() {
       if (!win.isDestroyed()) win.destroy();
     }
     fileWindows.clear();
+    for (const win of templateWindows.values()) {
+      if (!win.isDestroyed()) win.destroy();
+    }
+    templateWindows.clear();
     mainWindow = null;
   });
 

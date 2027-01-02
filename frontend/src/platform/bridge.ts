@@ -1,4 +1,5 @@
 import type { BackendConfig, BrowserCookie } from '../api/client';
+import { t } from '../i18n';
 import type { FileEntry, UpdateCheckResult, UpdateStatus } from '../api/types';
 
 export interface AuthWindowResult {
@@ -58,6 +59,7 @@ export interface PlatformBridge {
     sessionName: string;
     entry: FileEntry;
   }) => Promise<boolean>;
+  openTemplateWindow: (opts: { templateId: string; name?: string }) => Promise<boolean>;
   notifySettingsUpdated: (nextSettings: Record<string, unknown>) => Promise<void>;
   onSettingsUpdated: (callback: (nextSettings: Record<string, unknown>) => void) => () => void;
   getAppVersion: () => Promise<string>;
@@ -111,6 +113,7 @@ declare global {
         sessionName: string;
         entry: FileEntry;
       }) => Promise<boolean>;
+      openTemplateWindow?: (opts: { templateId: string; name?: string }) => Promise<boolean>;
       notifySettingsUpdated?: (nextSettings: Record<string, unknown>) => Promise<boolean>;
       onSettingsUpdated?: (callback: (nextSettings: Record<string, unknown>) => void) => () => void;
       getAppVersion: () => Promise<string>;
@@ -202,6 +205,18 @@ const browserFallbackBridge: PlatformBridge = {
     );
     return Boolean(opened);
   },
+  async openTemplateWindow({ templateId }) {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    params.set('window', 'template');
+    params.set('templateId', templateId);
+    const opened = window.open(
+      `${window.location.pathname}?${params.toString()}`,
+      `colab-template-${templateId}`,
+      'width=1000,height=800',
+    );
+    return Boolean(opened);
+  },
   async notifySettingsUpdated() {},
   onSettingsUpdated() {
     return () => {};
@@ -216,10 +231,10 @@ const browserFallbackBridge: PlatformBridge = {
     return { path: '', parent: null, entries: [] };
   },
   async readLocalFile() {
-    throw new Error('仅桌面端支持读取本地目录');
+    throw new Error(t('bridge.desktopOnlyReadDir'));
   },
   async saveLocalFile() {
-    throw new Error('仅桌面端支持直接写入本地目录');
+    throw new Error(t('bridge.desktopOnlyWriteDir'));
   },
   async checkForUpdates() {
     return { status: 'disabled' };
@@ -270,6 +285,8 @@ export function getPlatformBridge(): PlatformBridge {
         typeof d.openSettingsWindow === 'function' ? d.openSettingsWindow() : false,
       openFileWindow: async (opts) =>
         typeof d.openFileWindow === 'function' ? d.openFileWindow(opts) : false,
+      openTemplateWindow: async (opts) =>
+        typeof d.openTemplateWindow === 'function' ? d.openTemplateWindow(opts) : false,
       notifySettingsUpdated: async (nextSettings) => {
         if (typeof d.notifySettingsUpdated === 'function') {
           await d.notifySettingsUpdated(nextSettings);
@@ -289,13 +306,13 @@ export function getPlatformBridge(): PlatformBridge {
       },
       readLocalFile: async (filePath) => {
         if (typeof d.readLocalFile !== 'function') {
-          throw new Error('仅桌面端支持读取本地文件');
+          throw new Error(t('bridge.desktopOnlyReadFile'));
         }
         return d.readLocalFile(filePath);
       },
       saveLocalFile: async (opts) => {
         if (typeof d.saveLocalFile !== 'function') {
-          throw new Error('仅桌面端支持直接保存至本地目录');
+          throw new Error(t('bridge.desktopOnlySaveFile'));
         }
         return d.saveLocalFile(opts);
       },

@@ -23,6 +23,7 @@ import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
 import { PortsPanel } from '../panels/PortsPanel';
 import { DEPLOY_STATUS_LABELS, isTerminalDeploymentStatus } from '../panels/DeployLogPanel';
+import { useT } from '../i18n';
 
 type VaultNavId = 'hosts' | 'ports' | 'templates' | 'network' | 'mcp';
 
@@ -138,6 +139,7 @@ export function VaultsView({
     pushToast,
   } = useDemo();
 
+  const t = useT();
   const [nav, setNav] = useState<VaultNavId>('hosts');
   const [collapsed, setCollapsed] = useState(false);
   const [search, setSearch] = useState('');
@@ -170,11 +172,11 @@ export function VaultsView({
     Boolean(telemetry.requestedAccelerator) && telemetry.acceleratorMatch === false;
 
   const navItems: Array<{ id: VaultNavId; icon: React.ReactNode; label: string; badge?: number }> = [
-    { id: 'hosts', icon: <Server className="h-4 w-4 shrink-0" />, label: '会话与账号', badge: allSessions.length },
-    { id: 'ports', icon: <Globe className="h-4 w-4 shrink-0" />, label: '端口转发', badge: forwards.length },
-    { id: 'templates', icon: <Rocket className="h-4 w-4 shrink-0" />, label: '应用模板', badge: templates.length },
-    { id: 'network', icon: <Activity className="h-4 w-4 shrink-0" />, label: '网络与代理' },
-    { id: 'mcp', icon: <Terminal className="h-4 w-4 shrink-0" />, label: 'MCP 与日志' },
+    { id: 'hosts', icon: <Server className="h-4 w-4 shrink-0" />, label: t('shell.vaults.navSessions'), badge: allSessions.length },
+    { id: 'ports', icon: <Globe className="h-4 w-4 shrink-0" />, label: t('shell.vaults.navPorts'), badge: forwards.length },
+    { id: 'templates', icon: <Rocket className="h-4 w-4 shrink-0" />, label: t('shell.vaults.navTemplates'), badge: templates.length },
+    { id: 'network', icon: <Activity className="h-4 w-4 shrink-0" />, label: t('shell.vaults.navNetwork') },
+    { id: 'mcp', icon: <Terminal className="h-4 w-4 shrink-0" />, label: t('shell.vaults.navMcp') },
   ];
 
   const handleOpenWeb = async (
@@ -186,8 +188,8 @@ export function VaultsView({
   ) => {
     await getPlatformBridge().openColabWeb(accountId, url, browser, profileDirectory);
     pushToast({
-      title: `已在账号对应 Chrome Profile 打开 ${sessionName}`,
-      detail: '连接至当前 CLI 会话对应的网页版 Colab',
+      title: t('shell.common.openWebToastTitle', { name: sessionName }),
+      detail: t('shell.common.openWebToastDetail'),
       tone: 'info',
     });
   };
@@ -207,14 +209,14 @@ export function VaultsView({
         >
           {!collapsed && (
             <span className="whitespace-nowrap text-xs font-semibold tracking-tight text-text-secondary">
-              资源中心
+              {t('shell.common.resources')}
             </span>
           )}
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
-            title={collapsed ? '展开导航' : '收起导航'}
-            aria-label={collapsed ? '展开导航' : '收起导航'}
+            title={collapsed ? t('shell.vaults.expandNav') : t('shell.vaults.collapseNav')}
+            aria-label={collapsed ? t('shell.vaults.expandNav') : t('shell.vaults.collapseNav')}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-hover hover:text-text-primary"
           >
             <PanelLeft className="h-4 w-4 shrink-0" />
@@ -254,13 +256,13 @@ export function VaultsView({
           <button
             type="button"
             onClick={onOpenSettings}
-            title="打开设置"
+            title={t('shell.common.openSettings')}
             className={`flex h-9 w-full min-w-0 items-center overflow-hidden whitespace-nowrap rounded-lg text-xs font-medium text-text-secondary transition-colors hover:bg-hover/70 hover:text-text-primary ${
               collapsed ? 'justify-center' : 'gap-2.5 px-2.5'
             }`}
           >
             <Settings className="h-4 w-4 shrink-0" />
-            {!collapsed && <span className="whitespace-nowrap">设置</span>}
+            {!collapsed && <span className="whitespace-nowrap">{t('shell.common.settings')}</span>}
           </button>
         </div>
       </aside>
@@ -283,16 +285,16 @@ export function VaultsView({
                       type="text"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="查找会话、账号、GPU 型号或部署模板…"
+                      placeholder={t('shell.vaults.searchPlaceholder')}
                       className="h-9 w-full rounded-lg border border-[#252c38] bg-panel pl-9 pr-3 text-xs text-text-primary placeholder:text-text-muted focus:border-amber-accent focus:outline-none"
                     />
                   </div>
                   <div className="flex items-center rounded-lg border border-[#252c38] bg-panel p-0.5 text-xs">
                     {(
                       [
-                        ['all', '全部'],
-                        ['running', '本地受管'],
-                        ['remote', '远端占用'],
+                        ['all', t('shell.vaults.filterAll')],
+                        ['running', t('shell.vaults.filterRunning')],
+                        ['remote', t('shell.vaults.filterRemote')],
                       ] as const
                     ).map(([id, label]) => (
                       <button
@@ -312,7 +314,7 @@ export function VaultsView({
                   <button
                     type="button"
                     onClick={() => refreshUsage()}
-                    title="刷新 Compute Units 额度"
+                    title={t('shell.vaults.refreshQuota')}
                     className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#252c38] bg-panel text-text-secondary hover:bg-hover hover:text-text-primary"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin text-amber-accent' : ''}`} />
@@ -323,7 +325,7 @@ export function VaultsView({
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#252c38] bg-panel px-3 text-xs font-medium text-text-primary hover:bg-hover"
                   >
                     <UserPlus className="h-3.5 w-3.5 text-amber-accent" />
-                    添加账号
+                    {t('shell.vaults.addAccount')}
                   </button>
                   <button
                     type="button"
@@ -332,44 +334,44 @@ export function VaultsView({
                     className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-amber-accent px-3.5 text-xs font-semibold text-[#111419] transition-opacity hover:opacity-90 disabled:opacity-45"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    新建会话
+                    {t('shell.common.newSession')}
                   </button>
                 </div>
 
                 {/* Fleet KPI summary strip */}
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
                   <div className="rounded-xl border border-[#252c38] bg-panel px-3.5 py-2.5">
-                    <div className="text-[11px] text-text-muted">总 Compute Units</div>
+                    <div className="text-[11px] text-text-muted">{t('shell.vaults.totalCu')}</div>
                     <div className="mt-1 font-mono text-base font-semibold tabular-nums text-amber-accent">
                       {totalBalance.toFixed(1)} CU
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#252c38] bg-panel px-3.5 py-2.5">
-                    <div className="text-[11px] text-text-muted">当前总速率</div>
+                    <div className="text-[11px] text-text-muted">{t('shell.vaults.totalRate')}</div>
                     <div className="mt-1 font-mono text-base font-semibold tabular-nums text-text-primary">
                       {totalRate.toFixed(2)}/hr
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#252c38] bg-panel px-3.5 py-2.5">
-                    <div className="text-[11px] text-text-muted">活动会话</div>
+                    <div className="text-[11px] text-text-muted">{t('shell.vaults.activeSessions')}</div>
                     <div className="mt-1 font-mono text-base font-semibold tabular-nums text-teal-accent">
-                      {allSessions.length} 台
+                      {t('shell.vaults.activeCount', { count: allSessions.length })}
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#252c38] bg-panel px-3.5 py-2.5">
-                    <div className="text-[11px] text-text-muted">已转发端口</div>
+                    <div className="text-[11px] text-text-muted">{t('shell.vaults.forwardedPorts')}</div>
                     <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#60a5fa]">
-                      {forwards.length} 个
+                      {t('shell.vaults.forwardedCount', { count: forwards.length })}
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#252c38] bg-panel px-3.5 py-2.5">
-                    <div className="text-[11px] text-text-muted">规格健康度</div>
+                    <div className="text-[11px] text-text-muted">{t('shell.vaults.specHealth')}</div>
                     <div
                       className={`mt-1 font-mono text-base font-semibold ${
                         activeMismatch ? 'text-danger' : 'text-teal-accent'
                       }`}
                     >
-                      {activeMismatch ? '已降级' : '正常'}
+                      {activeMismatch ? t('shell.vaults.degraded') : t('shell.vaults.healthy')}
                     </div>
                   </div>
                 </div>
@@ -377,12 +379,12 @@ export function VaultsView({
                 {/* Running sessions card grid */}
                 <section className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-text-primary">活动会话</h2>
-                    <span className="text-xs text-text-muted">点击卡片直接进入全屏终端</span>
+                    <h2 className="text-sm font-semibold text-text-primary">{t('shell.vaults.activeSessions')}</h2>
+                    <span className="text-xs text-text-muted">{t('shell.vaults.clickCardHint')}</span>
                   </div>
                   {filteredSessions.length === 0 ? (
                     <div className="rounded-xl border border-[#252c38] bg-panel px-4 py-10 text-center text-xs text-text-muted">
-                      没有符合条件的会话
+                      {t('shell.vaults.noMatchingSessions')}
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -440,7 +442,7 @@ export function VaultsView({
                             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                               {session.remoteOnly ? (
                                 <span className="rounded bg-amber-soft px-2 py-0.5 font-medium text-amber-accent">
-                                  云端占用
+                                   {t('shell.common.cloudOccupied')}
                                 </span>
                               ) : (
                                 <span
@@ -451,7 +453,7 @@ export function VaultsView({
                                   }`}
                                 >
                                   <HardDrive className="h-3 w-3" />
-                                  {session.driveMounted ? 'Drive 已挂载' : '未挂 Drive'}
+                                  {session.driveMounted ? t('shell.vaults.driveMounted') : t('shell.vaults.driveNotMounted')}
                                 </span>
                               )}
                               {deploy && (
@@ -480,7 +482,7 @@ export function VaultsView({
                               )}
                               {portCount > 0 && (
                                 <span className="rounded bg-[#60a5fa]/15 px-1.5 py-0.5 font-mono text-[#60a5fa]">
-                                  {portCount} 端口
+                                  {t('shell.vaults.portCount', { count: portCount })}
                                 </span>
                               )}
                               <span className="ml-auto font-mono text-text-muted tabular-nums">
@@ -501,7 +503,7 @@ export function VaultsView({
                                   className="inline-flex h-6 items-center gap-1 rounded bg-amber-soft px-2 text-[11px] font-medium text-amber-accent hover:bg-amber-accent/25"
                                 >
                                   <RefreshCw className="h-3 w-3" />
-                                  接管
+                                  {t('shell.vaults.adopt')}
                                 </button>
                               ) : (
                                 <button
@@ -510,14 +512,14 @@ export function VaultsView({
                                   className="inline-flex h-6 items-center gap-1 rounded bg-canvas px-2 text-[11px] text-teal-accent hover:bg-hover"
                                 >
                                   <Terminal className="h-3 w-3" />
-                                  终端
+                                  {t('shell.vaults.terminal')}
                                 </button>
                               )}
                               <button
                                 type="button"
                                 disabled={session.remoteOnly}
                                 onClick={() => startDriveMount(acct.id, session.name)}
-                                title={session.driveMounted ? '重新挂载 Drive' : '挂载 Drive'}
+                                title={session.driveMounted ? t('shell.vaults.remountDrive') : t('shell.vaults.mountDrive')}
                                 className="flex h-6 w-6 items-center justify-center rounded bg-canvas text-amber-accent hover:bg-hover disabled:opacity-40"
                               >
                                 <HardDrive className="h-3 w-3" />
@@ -533,7 +535,7 @@ export function VaultsView({
                                     acct.browserProfileDirectory,
                                   )
                                 }
-                                title="打开网页版 Colab"
+                                title={t('shell.common.openWeb')}
                                 className="flex h-6 w-6 items-center justify-center rounded bg-canvas text-text-secondary hover:bg-hover hover:text-text-primary"
                               >
                                 <ExternalLink className="h-3 w-3" />
@@ -541,7 +543,7 @@ export function VaultsView({
                               <button
                                 type="button"
                                 onClick={() => restartKernel(acct.id, session.name)}
-                                title="重启内核"
+                                title={t('shell.common.restartKernel')}
                                 className="flex h-6 w-6 items-center justify-center rounded bg-canvas text-text-secondary hover:bg-hover hover:text-amber-accent"
                               >
                                 <RotateCcw className="h-3 w-3" />
@@ -549,7 +551,7 @@ export function VaultsView({
                               <button
                                 type="button"
                                 onClick={() => stopSession(acct.id, session.name)}
-                                title="停止会话"
+                                title={t('shell.common.stopSession')}
                                 className="flex h-6 w-6 items-center justify-center rounded bg-canvas text-text-secondary hover:bg-danger-soft hover:text-danger"
                               >
                                 <Square className="h-3 w-3" />
@@ -564,7 +566,7 @@ export function VaultsView({
 
                 {/* Google accounts & burn share bars */}
                 <section className="space-y-2.5">
-                  <h2 className="text-sm font-semibold text-text-primary">Google 账号与配额</h2>
+                  <h2 className="text-sm font-semibold text-text-primary">{t('shell.vaults.accountsAndQuota')}</h2>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     {accounts.map((acct) => {
                       const estHours = formatEstimatedHours(
@@ -599,7 +601,7 @@ export function VaultsView({
                                     className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${getTierBadgeStyle(acct.usage.tier)}`}
                                     title={
                                       acct.usage.tier === 'free'
-                                        ? 'Colab API 对免费版与 Free Trial 返回相同配额结构（仅 T4）'
+                                        ? t('shell.vaults.freeTierTooltip')
                                         : acct.usage.tierLabel
                                     }
                                   >
@@ -608,13 +610,13 @@ export function VaultsView({
                                 )}
                               </div>
                               <div className="mt-0.5 truncate text-[11px] text-text-muted">
-                                {acct.usage.assignmentsCount} 台运行时
+                                {t('shell.vaults.runtimes', { count: acct.usage.assignmentsCount })}
                                 {acct.browser ? ` · ${acct.browser}` : ''}
                                 {acct.usage.eligibleGpus?.length
-                                  ? ` · 可用: ${acct.usage.eligibleGpus.join('/')}`
+                                  ? t('shell.vaults.eligibleGpus', { gpus: acct.usage.eligibleGpus.join('/') })
                                   : ''}
                                 {acct.usage.freeQuotaRefillAt && formatRefillTime(acct.usage.freeQuotaRefillAt)
-                                  ? ` · 刷新 ${formatRefillTime(acct.usage.freeQuotaRefillAt)}`
+                                  ? t('shell.vaults.refillAt', { time: formatRefillTime(acct.usage.freeQuotaRefillAt) ?? '' })
                                   : ''}
                               </div>
                             </div>
@@ -628,7 +630,7 @@ export function VaultsView({
                               </div>
                               <div className="text-[11px] text-text-muted">
                                 {acct.usage.consumptionRateHourly.toFixed(2)}/hr
-                                {estHours ? ` · 余 ~${estHours}` : ''}
+                                {estHours ? t('shell.vaults.remainingHours', { hours: estHours }) : ''}
                               </div>
                             </div>
                           </div>
@@ -679,12 +681,12 @@ export function VaultsView({
                                 className="inline-flex h-6 items-center gap-1 rounded bg-amber-soft px-2 text-[11px] font-medium text-amber-accent hover:bg-amber-accent/25"
                               >
                                 <Plus className="h-3 w-3" />
-                                新建
+                                {t('shell.vaults.new')}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => removeAccount(acct.id)}
-                                title="移除账号"
+                                title={t('shell.vaults.removeAccount')}
                                 className="flex h-6 w-6 items-center justify-center rounded text-text-muted hover:bg-danger-soft hover:text-danger"
                               >
                                 <Trash2 className="h-3 w-3" />
@@ -702,16 +704,36 @@ export function VaultsView({
             {nav === 'templates' && (
               <div className="space-y-4">
                 <div>
-                  <h1 className="text-lg font-semibold">应用模板</h1>
+                  <h1 className="text-lg font-semibold">{t('shell.common.templates')}</h1>
                   <p className="mt-0.5 text-xs text-text-secondary">
-                    声明式一键部署模板，支持 Drive 分层挂载、快照恢复与端口自动转发。
+                    {t('shell.vaults.templatesDesc')}
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {templates.map((tpl) => (
                     <div
                       key={tpl.id}
-                      className="flex flex-col gap-3 rounded-xl border border-[#252c38] bg-panel p-4 text-xs"
+                      role="button"
+                      tabIndex={0}
+                      title={t('templateCard.editHint')}
+                      aria-label={`${tpl.name} — ${t('templateCard.editTitle')}`}
+                      onClick={() =>
+                        void getPlatformBridge().openTemplateWindow({
+                          templateId: tpl.id,
+                          name: tpl.name,
+                        })
+                      }
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          void getPlatformBridge().openTemplateWindow({
+                            templateId: tpl.id,
+                            name: tpl.name,
+                          });
+                        }
+                      }}
+                      className="flex cursor-pointer flex-col gap-3 rounded-xl border border-[#252c38] bg-panel p-4 text-xs transition-colors hover:border-[#3a4558] hover:bg-raised focus:border-amber-accent focus:outline-none"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
@@ -729,7 +751,7 @@ export function VaultsView({
                             )}
                             {tpl.snapshot?.enabled && (
                               <span className="rounded bg-teal-soft px-1.5 py-0.5 text-teal-accent">
-                                快照
+                                {t('shell.vaults.snapshot')}
                               </span>
                             )}
                           </div>
@@ -746,10 +768,13 @@ export function VaultsView({
                       <div className="mt-auto flex justify-end">
                         <button
                           type="button"
-                          onClick={() => onOpenNewSession(accounts[0]?.id ?? '', tpl.id)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onOpenNewSession(accounts[0]?.id ?? '', tpl.id);
+                          }}
                           className="rounded-lg bg-amber-accent px-3 py-1.5 font-semibold text-[#111419] hover:opacity-90"
                         >
-                          新建会话并部署
+                          {t('shell.vaults.newSessionAndDeploy')}
                         </button>
                       </div>
                     </div>
@@ -757,7 +782,7 @@ export function VaultsView({
                 </div>
                 {deployments.length > 0 && (
                   <section className="space-y-2 pt-2">
-                    <h2 className="text-sm font-semibold">部署记录 ({deployments.length})</h2>
+                    <h2 className="text-sm font-semibold">{t('shell.vaults.deployHistoryTitle', { count: deployments.length })}</h2>
                     <div className="divide-y divide-[#252c38] overflow-hidden rounded-xl border border-[#252c38] bg-panel">
                       {deployments.map((dep) => (
                         <div
@@ -778,7 +803,7 @@ export function VaultsView({
                             onClick={() => onOpenDeployLog(dep)}
                             className="shrink-0 rounded-md bg-amber-soft px-2.5 py-1 font-medium text-amber-accent hover:bg-amber-accent/25"
                           >
-                            查看日志
+                            {t('shell.vaults.viewLogs')}
                           </button>
                         </div>
                       ))}
@@ -791,26 +816,26 @@ export function VaultsView({
             {nav === 'network' && (
               <div className="space-y-4">
                 <div>
-                  <h1 className="text-lg font-semibold">网络与代理</h1>
+                  <h1 className="text-lg font-semibold">{t('shell.vaults.navNetwork')}</h1>
                   <p className="mt-0.5 text-xs text-text-secondary">
-                    当前活跃会话的 Colab 连通性、吞吐速率和运行时元数据。
+                    {t('shell.vaults.networkDesc')}
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-3 text-xs">
                   <div className="rounded-xl border border-[#252c38] bg-panel p-4">
-                    <div className="text-text-muted">代理出口</div>
+                    <div className="text-text-muted">{t('shell.vaults.proxyEgress')}</div>
                     <div className="mt-1 truncate font-mono text-sm font-semibold text-teal-accent">
-                      {telemetry.proxyActive ? settings.proxyUrl || '已启用' : '直连 Colab'}
+                      {telemetry.proxyActive ? settings.proxyUrl || t('shell.vaults.enabled') : t('shell.vaults.directColab')}
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#252c38] bg-panel p-4">
-                    <div className="text-text-muted">延迟</div>
+                    <div className="text-text-muted">{t('shell.vaults.latency')}</div>
                     <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-text-primary">
                       {telemetry.colabLatencyMs} ms
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#252c38] bg-panel p-4">
-                    <div className="text-text-muted">上行 / 下行</div>
+                    <div className="text-text-muted">{t('shell.vaults.uplinkDownlink')}</div>
                     <div className="mt-1 font-mono text-sm font-semibold tabular-nums">
                       <span className="text-amber-accent">↑ {formatRate(telemetry.colabTxKBps)}</span>{' '}
                       <span className="text-teal-accent">↓ {formatRate(telemetry.colabRxKBps)}</span>
@@ -818,7 +843,7 @@ export function VaultsView({
                   </div>
                 </div>
                 <div className="rounded-xl border border-[#252c38] bg-panel p-4 text-xs">
-                  <div className="mb-2 font-medium text-text-primary">当前运行时信息</div>
+                  <div className="mb-2 font-medium text-text-primary">{t('shell.vaults.runtimeInfo')}</div>
                   <div className="grid grid-cols-2 gap-2 font-mono text-text-secondary sm:grid-cols-4">
                     <div className="rounded bg-canvas px-2.5 py-2">
                       <div className="font-sans text-[10.5px] text-text-muted">GPU</div>
@@ -833,7 +858,7 @@ export function VaultsView({
                       <div className="mt-0.5">{telemetry.pythonVersion || '—'}</div>
                     </div>
                     <div className="rounded bg-canvas px-2.5 py-2">
-                      <div className="font-sans text-[10.5px] text-text-muted">主机名</div>
+                      <div className="font-sans text-[10.5px] text-text-muted">{t('shell.vaults.hostname')}</div>
                       <div className="mt-0.5 truncate">{telemetry.hostname || '—'}</div>
                     </div>
                   </div>
@@ -845,9 +870,9 @@ export function VaultsView({
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h1 className="text-lg font-semibold">MCP 服务与日志</h1>
+                    <h1 className="text-lg font-semibold">{t('shell.vaults.mcpTitle')}</h1>
                     <p className="mt-0.5 text-xs text-text-secondary">
-                      管理暴露给外部 Agent 的 Streamable HTTP MCP 端点与连接状态。
+                      {t('shell.vaults.mcpDesc')}
                     </p>
                   </div>
                   <button
@@ -855,13 +880,13 @@ export function VaultsView({
                     onClick={onOpenMcpWizard}
                     className="rounded-lg bg-amber-accent px-3.5 py-2 text-xs font-semibold text-[#111419] hover:opacity-90"
                   >
-                    配置向导
+                    {t('shell.vaults.setupWizard')}
                   </button>
                 </div>
                 <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-2">
                   <div className="space-y-2 rounded-xl border border-[#252c38] bg-panel p-4">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold">本地端点</span>
+                      <span className="font-semibold">{t('shell.vaults.localEndpoint')}</span>
                       <span
                         className={`rounded px-2 py-0.5 font-medium ${
                           telemetry.mcp?.enabled
@@ -869,24 +894,24 @@ export function VaultsView({
                             : 'bg-canvas text-text-muted'
                         }`}
                       >
-                        {telemetry.mcp?.enabled ? '运行中' : '未启用'}
+                        {telemetry.mcp?.enabled ? t('shell.common.running') : t('shell.common.disabled')}
                       </span>
                     </div>
                     <div className="truncate rounded-md bg-canvas px-2.5 py-2 font-mono text-text-secondary">
                       {telemetry.mcp?.endpoint ?? '/mcp'}
                     </div>
                     <div className="flex justify-between text-[11px] text-text-muted">
-                      <span>协议：{telemetry.mcp?.transport ?? 'http'}</span>
-                      <span>{telemetry.mcp?.discoveryReady ? '发现文件已就绪' : '发现文件未写入'}</span>
+                      <span>{t('shell.vaults.protocol', { transport: telemetry.mcp?.transport ?? 'http' })}</span>
+                      <span>{telemetry.mcp?.discoveryReady ? t('shell.vaults.discoveryReady') : t('shell.vaults.discoveryMissing')}</span>
                     </div>
                   </div>
                   <div className="space-y-2 rounded-xl border border-[#252c38] bg-panel p-4">
                     <div className="font-semibold">
-                      已连接客户端 ({telemetry.mcp?.clients?.length ?? 0})
+                      {t('shell.vaults.connectedClientsTitle', { count: telemetry.mcp?.clients?.length ?? 0 })}
                     </div>
                     {(telemetry.mcp?.clients?.length ?? 0) === 0 ? (
                       <div className="rounded-md bg-canvas px-3 py-3 text-text-muted">
-                        尚无 MCP 客户端连接
+                        {t('shell.vaults.noMcpClients')}
                       </div>
                     ) : (
                       <div className="space-y-1.5">

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, Plus, Search, X } from 'lucide-react';
 import { useDemo } from '../demo/mockStore';
+import { useT } from '../i18n';
 
 const ACCEL_BADGE_COLORS: Record<string, string> = {
   A100: '#d9531e',
@@ -29,6 +30,7 @@ export function SessionsRail({
   onCollapse,
 }: SessionsRailProps) {
   const { accounts } = useDemo();
+  const t = useT();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -46,7 +48,7 @@ export function SessionsRail({
 
   return (
     <aside
-      aria-label="会话列表"
+      aria-label={t('shell.rail.title')}
       className="flex w-52 shrink-0 flex-col border-r border-[#252c38] bg-[#151920] text-text-primary"
     >
       {/* Top compact rail actions (matched to Netcatty's left host list bar) */}
@@ -56,8 +58,8 @@ export function SessionsRail({
             type="button"
             onClick={() => onOpenNewSession(accounts[0]?.id ?? '')}
             disabled={accounts.length === 0}
-            title="新建会话"
-            aria-label="新建会话"
+            title={t('shell.common.newSession')}
+            aria-label={t('shell.common.newSession')}
             className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary disabled:opacity-40"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -65,8 +67,8 @@ export function SessionsRail({
           <button
             type="button"
             onClick={() => setSearchOpen((v) => !v)}
-            title="搜索会话"
-            aria-label="搜索会话"
+            title={t('shell.rail.search')}
+            aria-label={t('shell.rail.search')}
             className={`flex h-7 w-7 items-center justify-center rounded ${
               searchOpen ? 'bg-amber-soft text-amber-accent' : 'hover:bg-hover hover:text-text-primary'
             }`}
@@ -77,8 +79,8 @@ export function SessionsRail({
         <button
           type="button"
           onClick={onCollapse}
-          title="收起会话列表"
-          aria-label="收起会话列表"
+          title={t('shell.topBar.collapseRail')}
+          aria-label={t('shell.topBar.collapseRail')}
           className="flex h-7 w-7 items-center justify-center rounded hover:bg-hover hover:text-text-primary"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
@@ -98,14 +100,14 @@ export function SessionsRail({
                 setSearchOpen(false);
               }
             }}
-            placeholder="过滤会话…"
+            placeholder={t('shell.rail.filterPlaceholder')}
             className="h-7 w-full rounded bg-canvas pl-2 pr-6 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-amber-accent"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              aria-label="清空搜索"
+              aria-label={t('shell.rail.clearSearch')}
               className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary"
             >
               <X className="h-3 w-3" />
@@ -118,7 +120,7 @@ export function SessionsRail({
       <div className="workbench-scroll flex-1 space-y-0.5 overflow-y-auto p-1.5">
         {items.length === 0 ? (
           <div className="px-2 py-6 text-center text-xs text-text-muted">
-            {query ? '没有匹配的会话' : '暂无活动会话'}
+            {query ? t('shell.rail.noMatches') : t('shell.rail.empty')}
           </div>
         ) : (
           items.map(({ acct, session }) => {
@@ -160,8 +162,8 @@ export function SessionsRail({
 
       {/* Bottom slim fleet count */}
       <div className="flex h-7 shrink-0 items-center justify-between border-t border-[#252c38] px-2.5 text-[10.5px] text-text-muted tabular-nums">
-        <span>{accounts.length} 账号</span>
-        <span>{items.length} 会话</span>
+        <span>{t('shell.rail.accountsCount', { count: accounts.length })}</span>
+        <span>{t('shell.rail.sessionsCount', { count: items.length })}</span>
       </div>
     </aside>
   );

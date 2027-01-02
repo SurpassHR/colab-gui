@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { ModalDialog } from '../components/ModalDialog';
+import { useT } from '../i18n';
 
 interface NewFolderModalProps {
   open: boolean;
@@ -10,6 +11,7 @@ interface NewFolderModalProps {
 }
 
 export function NewFolderModal({ open, parentPath, onClose, onCreate }: NewFolderModalProps) {
+  const t = useT();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,11 +28,11 @@ export function NewFolderModal({ open, parentPath, onClose, onCreate }: NewFolde
     e.preventDefault();
     const clean = name.trim();
     if (!clean) {
-      setError('请输入目录名称');
+      setError(t('modals.newFolder.nameRequired'));
       return;
     }
     if (clean === '.' || clean === '..' || clean.includes('/')) {
-      setError('目录名不能包含 / 或为 . / ..');
+      setError(t('modals.newFolder.invalidName'));
       return;
     }
     setBusy(true);
@@ -48,13 +50,13 @@ export function NewFolderModal({ open, parentPath, onClose, onCreate }: NewFolde
   return (
     <ModalDialog
       open={open}
-      title="新建目录"
-      subtitle={`位置：${parentPath}`}
+      title={t('modals.newFolder.title')}
+      subtitle={t('modals.newFolder.subtitle', { path: parentPath })}
       onClose={onClose}
     >
       <form onSubmit={(e) => void submit(e)} className="space-y-3">
         <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-text-secondary">目录名称</label>
+          <label className="block text-xs font-medium text-text-secondary">{t('modals.newFolder.nameLabel')}</label>
           <input
             autoFocus
             type="text"
@@ -64,7 +66,7 @@ export function NewFolderModal({ open, parentPath, onClose, onCreate }: NewFolde
               setName(e.target.value);
               if (error) setError(null);
             }}
-            placeholder="例如：datasets"
+            placeholder={t('modals.newFolder.namePlaceholder')}
             className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
           />
         </div>
@@ -80,7 +82,7 @@ export function NewFolderModal({ open, parentPath, onClose, onCreate }: NewFolde
             onClick={onClose}
             className="h-8 rounded-md px-3 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
           >
-            取消
+            {t('modals.newFolder.cancel')}
           </button>
           <button
             type="submit"
@@ -88,7 +90,7 @@ export function NewFolderModal({ open, parentPath, onClose, onCreate }: NewFolde
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-amber-accent px-3.5 text-xs font-semibold text-[#111419] transition-opacity hover:opacity-90 disabled:opacity-60"
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            创建
+            {t('modals.newFolder.create')}
           </button>
         </div>
       </form>

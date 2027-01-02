@@ -17,23 +17,24 @@ import {
 import type { DeploymentInfo, DeploymentStatus } from '../api/types';
 import { ModalDialog } from '../components/ModalDialog';
 import { useDemo } from '../demo/mockStore';
+import { t as translate, useT } from '../i18n';
 import { getPlatformBridge } from '../platform/bridge';
 
 export const DEPLOY_STATUS_LABELS: Record<DeploymentStatus, string> = {
-  pending: '准备中',
-  awaiting_drive: '等待 Drive 授权',
-  restoring_snapshot: '正在恢复快照',
-  installing: '正在安装依赖',
-  saving_snapshot: '正在保存快照',
-  linking: '正在配置链接',
-  starting: '正在启动',
-  waiting_ready: '等待服务就绪',
-  forwarding_ports: '正在转发端口',
-  running: '运行中',
-  completed: '已完成',
-  failed: '失败',
-  canceled: '已取消',
-  stopped: '已停止',
+  get pending() { return translate('panels.deploy.status.pending'); },
+  get awaiting_drive() { return translate('panels.deploy.status.awaiting_drive'); },
+  get restoring_snapshot() { return translate('panels.deploy.status.restoring_snapshot'); },
+  get installing() { return translate('panels.deploy.status.installing'); },
+  get saving_snapshot() { return translate('panels.deploy.status.saving_snapshot'); },
+  get linking() { return translate('panels.deploy.status.linking'); },
+  get starting() { return translate('panels.deploy.status.starting'); },
+  get waiting_ready() { return translate('panels.deploy.status.waiting_ready'); },
+  get forwarding_ports() { return translate('panels.deploy.status.forwarding_ports'); },
+  get running() { return translate('panels.deploy.status.running'); },
+  get completed() { return translate('panels.deploy.status.completed'); },
+  get failed() { return translate('panels.deploy.status.failed'); },
+  get canceled() { return translate('panels.deploy.status.canceled'); },
+  get stopped() { return translate('panels.deploy.status.stopped'); },
 };
 
 export function isTerminalDeploymentStatus(status: DeploymentStatus): boolean {
@@ -71,6 +72,7 @@ export interface DeployLogPanelProps {
 }
 
 export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: DeployLogPanelProps) {
+  const t = useT();
   const {
     deployments,
     templates,
@@ -234,7 +236,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
         socket.onerror = () => {
           if (!disposed && !errorNotified) {
             errorNotified = true;
-            term.writeln('\x1b[31m[colab-gui] 部署日志 WebSocket 连接出错，正在自动重试…\x1b[0m');
+            term.writeln(`\x1b[31m${t('panels.deploy.wsError')}\x1b[0m`);
           }
         };
         socket.onclose = () => {
@@ -308,7 +310,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
   if (!deployment) {
     return (
       <div className="flex h-full items-center justify-center bg-[#101318] p-4 text-center text-xs text-text-muted">
-        未找到部署记录 ({deployId})
+        {t('panels.deploy.notFound', { deployId })}
       </div>
     );
   }
@@ -383,7 +385,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
     for (const param of requiredSecretParams) {
       const val = secretValues[param.key] ?? '';
       if (!val.trim()) {
-        setSecretError(`请填写必填密钥参数：${param.label || param.key}`);
+        setSecretError(t('panels.deploy.secretRequired', { label: param.label || param.key }));
         return;
       }
       collected[param.key] = val;
@@ -441,16 +443,16 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
           </span>
           {deployment.restored && (
             <span className="shrink-0 rounded bg-canvas px-1.5 py-0.5 text-[10px] text-text-muted">
-              重启恢复记录
+              {t('panels.deploy.restored')}
             </span>
           )}
           {isLiveMode && wsStatus !== 'connected' && (
             <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] text-text-muted">
               {wsStatus === 'connecting'
-                ? '日志连接中…'
+                ? t('panels.deploy.logConnecting')
                 : wsStatus === 'reconnecting'
-                  ? '日志连接断开，正在自动重连…'
-                  : '日志已断开'}
+                  ? t('panels.deploy.logReconnecting')
+                  : t('panels.deploy.logDisconnected')}
             </span>
           )}
         </div>
@@ -461,7 +463,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
               type="button"
               disabled={snapshotDisabled}
               onClick={() => void handleSaveSnapshot()}
-              title="将当前本地环境打包更新至 Google Drive 快照"
+              title={t('panels.deploy.updateSnapshotTitle')}
               className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded bg-canvas px-2 text-text-primary transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-45"
             >
               {savingSnapshot ? (
@@ -469,23 +471,23 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
               ) : (
                 <Archive className="h-3 w-3 text-amber-accent" />
               )}
-              更新快照
+              {t('panels.deploy.updateSnapshot')}
             </button>
           )}
           <button
             type="button"
             onClick={() => onOpenTerminal?.(deployment.accountId, deployment.sessionName)}
-            title="打开该会话的 SSH 终端"
+            title={t('panels.deploy.openTerminalTitle')}
             className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded bg-canvas px-2 text-text-primary transition-colors hover:bg-hover"
           >
             <Terminal className="h-3 w-3 text-teal-accent" />
-            打开终端
+            {t('panels.deploy.openTerminal')}
           </button>
           <button
             type="button"
             disabled={redeploying}
             onClick={handleRedeployClick}
-            title="使用上次非敏感参数替换并重新部署"
+            title={t('panels.deploy.redeployTitle')}
             className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded bg-canvas px-2 text-text-primary transition-colors hover:bg-hover disabled:cursor-wait disabled:opacity-50"
           >
             {redeploying ? (
@@ -493,18 +495,18 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
             ) : (
               <RotateCcw className="h-3 w-3" />
             )}
-            重新部署
+            {t('panels.deploy.redeploy')}
           </button>
           {!isTerminal && (
             <button
               type="button"
               disabled={canceling}
               onClick={() => void handleCancel()}
-              title={deployment.status === 'running' ? '停止运行中的服务' : '取消当前部署'}
+              title={deployment.status === 'running' ? t('panels.deploy.stopTitle') : t('panels.deploy.cancelTitle')}
               className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded bg-danger-soft px-2 text-danger transition-colors hover:bg-danger/25 disabled:opacity-50"
             >
               <Square className="h-3 w-3" />
-              {deployment.status === 'running' ? '停止' : '取消'}
+              {deployment.status === 'running' ? t('panels.deploy.stop') : t('panels.deploy.cancel')}
             </button>
           )}
         </div>
@@ -514,14 +516,14 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
       {newerSessionDeployment && onRedeployed && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 bg-amber-soft/40 px-3 py-1 text-[11px] text-amber-accent">
           <span>
-            该会话有更新的部署（{newerSessionDeployment.deployId} · {newerSessionDeployment.phase}）
+            {t('panels.deploy.newerDeployment', { deployId: newerSessionDeployment.deployId, phase: newerSessionDeployment.phase })}
           </span>
           <button
             type="button"
             onClick={() => onRedeployed(newerSessionDeployment)}
             className="rounded bg-canvas px-2 py-0.5 text-text-primary hover:bg-hover"
           >
-            查看最新部署
+            {t('panels.deploy.viewLatest')}
           </button>
         </div>
       )}
@@ -529,7 +531,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
       {/* Forwarded Ports Bar */}
       {deployment.forwardedPorts.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-t border-white/5 bg-[#13171e] px-3 py-1.5 text-[11px]">
-          <span className="text-text-muted">已转发地址：</span>
+          <span className="text-text-muted">{t('panels.deploy.forwardedAddresses')}</span>
           {deployment.forwardedPorts.map((port) => {
             const openUrl = normalizeOpenableUrl(port.localUrl);
             const isOpenableHttp = port.protocol === 'http' && /^https?:\/\//i.test(openUrl);
@@ -545,7 +547,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
                     type="button"
                     onClick={() => void getPlatformBridge().openExternalUrl(openUrl)}
                     className="inline-flex items-center gap-1 font-mono text-teal-accent hover:underline"
-                    title="在浏览器中打开"
+                    title={t('panels.deploy.openInBrowser')}
                   >
                     {openUrl}
                     <ExternalLink className="h-3 w-3" />
@@ -555,10 +557,10 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
                 )}
                 <button
                   type="button"
-                  aria-label={`复制链接 ${openUrl}`}
+                  aria-label={t('panels.deploy.copyLinkAria', { url: openUrl })}
                   onClick={() => handleCopyUrl(openUrl)}
                   className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-text-primary"
-                  title={isCopied ? '已复制' : '复制链接'}
+                  title={isCopied ? t('panels.deploy.copied') : t('panels.deploy.copyLink')}
                 >
                   {isCopied ? (
                     <Check className="h-3 w-3 text-teal-accent" />
@@ -594,8 +596,11 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
             ))}
             {portErrors.map((pe, idx) => (
               <div key={`port-err-${idx}`} className="break-words">
-                端口 {pe.remotePort}
-                {pe.label ? ` (${pe.label})` : ''}：{pe.error}
+                {t('panels.deploy.portError', {
+                  port: pe.remotePort,
+                  label: pe.label ? ` (${pe.label})` : '',
+                  error: pe.error,
+                })}
               </div>
             ))}
           </div>
@@ -608,8 +613,8 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
       {/* Required Secret Prompt Modal for Redeploy */}
       <ModalDialog
         open={secretModalOpen}
-        title={`重新部署 ${deployment.templateName}`}
-        subtitle="该模板包含必填密钥参数（secret），请重新填写后继续。"
+        title={t('panels.deploy.redeployModalTitle', { name: deployment.templateName })}
+        subtitle={t('panels.deploy.redeployModalSubtitle')}
         onClose={handleCloseSecretModal}
       >
         <form onSubmit={handleSecretSubmit} className="space-y-3">
@@ -658,7 +663,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
               onClick={handleCloseSecretModal}
               className="h-8 rounded-md px-3 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
             >
-              取消
+              {t('panels.deploy.cancel')}
             </button>
             <button
               type="submit"
@@ -666,7 +671,7 @@ export function DeployLogPanel({ deployId, onOpenTerminal, onRedeployed }: Deplo
               className="inline-flex h-8 items-center gap-1.5 rounded-md bg-amber-accent px-3.5 text-xs font-semibold text-[#111419] transition-opacity hover:opacity-90 disabled:opacity-60"
             >
               {redeploying && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              确认重新部署
+              {t('panels.deploy.confirmRedeploy')}
             </button>
           </div>
         </form>

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { TooltipLayer } from './components/TooltipLayer';
 import { FileWindow } from './pages/FileWindow';
+import { TemplateWindow } from './pages/TemplateWindow';
 import { SettingsWindow } from './pages/SettingsWindow';
 import './index.css';
 
@@ -14,6 +15,8 @@ createRoot(document.getElementById('root')!).render(
       <SettingsWindow />
     ) : windowKind === 'file' ? (
       <FileWindow />
+    ) : windowKind === 'template' ? (
+      <TemplateWindow />
     ) : (
       <App />
     )}

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useT } from '../i18n';
 
 interface ModalDialogProps {
   open: boolean;
@@ -20,6 +21,7 @@ export function ModalDialog({
   widthClass,
   wide = false,
 }: ModalDialogProps) {
+  const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = React.useId();
 
@@ -85,7 +87,7 @@ export function ModalDialog({
         <button
           type="button"
           onClick={() => dialogRef.current?.close()}
-          aria-label="关闭弹窗"
+          aria-label={t('modals.dialog.close')}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-amber-accent"
         >
           <X className="h-4 w-4" />

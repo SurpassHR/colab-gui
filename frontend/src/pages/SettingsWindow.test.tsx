@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { setLanguageSetting } from '../i18n';
 import { SettingsWindow } from './SettingsWindow';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setLanguageSetting('zh-CN');
+});
 
 describe('SettingsWindow', () => {
   test('opens on App tab, filters settings via search, and shows save bar when dirty', () => {
@@ -28,5 +32,17 @@ describe('SettingsWindow', () => {
     expect(screen.getByText('有未保存的更改')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
     expect(screen.queryByText('有未保存的更改')).toBeNull();
+  });
+
+  test('switches the interface language to English after saving', () => {
+    render(<SettingsWindow />);
+
+    fireEvent.click(screen.getByRole('button', { name: '跟随系统' }));
+    fireEvent.click(screen.getByRole('option', { name: 'English' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Proxy & Network' })).toBeTruthy();
+    expect(document.documentElement.lang).toBe('en-US');
   });
 });

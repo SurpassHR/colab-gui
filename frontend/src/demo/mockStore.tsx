@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiClient } from '../api/client';
+import { getLanguage, I18nProvider, t } from '../i18n';
 import { isSessionLimitError } from '../api/errors';
 import { getPlatformBridge } from '../platform/bridge';
 import {
@@ -25,6 +26,8 @@ import type {
   TerminalInfo,
   ToastMessage,
 } from '../api/types';
+import { DEFAULT_COMFYUI_TEMPLATE } from './demoTemplates';
+import { applyDemoTemplateOverrides, subscribeTemplateUpdated } from '../templates/templateStore';
 
 function sessionKey(accountId: string, sessionName: string) {
   return `${accountId}::${sessionName}`;
@@ -44,130 +47,6 @@ function redactSecrets(text: string, secrets: string[]): string {
   return out;
 }
 
-const DEFAULT_COMFYUI_TEMPLATE: AppTemplate = {
-  schemaVersion: 1,
-  id: 'comfyui',
-  name: 'ComfyUI',
-  description:
-    '默认声明式参考模板：冷热分层挂载 Google Drive 模型与输出，使用 uv 复用 Colab 预装 PyTorch 并自动保存单文件环境快照。',
-  category: 'inference',
-  builtin: true,
-  runtime: {
-    accelerator: 'L4',
-    highMem: false,
-    sessionNamePrefix: 'comfyui',
-    requireDrive: true,
-    mountPath: '/content/drive',
-  },
-  params: [
-    {
-      key: 'INSTALL_MANAGER',
-      label: '安装 ComfyUI-Manager',
-      type: 'boolean',
-      default: true,
-      required: false,
-      description: '首次安装时一并克隆 ComfyUI-Manager 插件',
-    },
-    {
-      key: 'EXTRA_ARGS',
-      label: '额外启动参数',
-      type: 'string',
-      default: '--preview-method auto',
-      required: false,
-      description: '追加传递给 main.py 的启动参数',
-    },
-    {
-      key: 'HF_TOKEN',
-      label: 'Hugging Face Token',
-      type: 'secret',
-      required: false,
-      description: '可选，下载受限模型时注入为环境变量',
-    },
-  ],
-  env: {
-    COMFYUI_DIR: '/content/ComfyUI',
-    COMFYUI_VENV: '/content/.venvs/comfyui',
-    PIP_DISABLE_PIP_VERSION_CHECK: '1',
-  },
-  drive: {
-    ensureDirs: [
-      '{{driveRoot}}/colab-apps/comfyui/snapshots',
-      '{{driveRoot}}/colab-apps/comfyui/models/checkpoints',
-      '{{driveRoot}}/colab-apps/comfyui/models/loras',
-      '{{driveRoot}}/colab-apps/comfyui/models/vae',
-      '{{driveRoot}}/colab-apps/comfyui/models/controlnet',
-      '{{driveRoot}}/colab-apps/comfyui/output',
-      '{{driveRoot}}/colab-apps/comfyui/input',
-      '{{driveRoot}}/colab-apps/comfyui/user',
-    ],
-    symlinks: [
-      { target: '{{driveRoot}}/colab-apps/comfyui/output', link: '/content/ComfyUI/output' },
-      { target: '{{driveRoot}}/colab-apps/comfyui/input', link: '/content/ComfyUI/input' },
-      { target: '{{driveRoot}}/colab-apps/comfyui/user', link: '/content/ComfyUI/user' },
-    ],
-    files: [
-      {
-        path: '/content/ComfyUI/extra_model_paths.yaml',
-        content:
-          'colab_drive:\n  base_path: {{driveRoot}}/colab-apps/comfyui/models\n  checkpoints: checkpoints\n  loras: loras\n  vae: vae\n  controlnet: controlnet\n',
-      },
-    ],
-  },
-  snapshot: {
-    enabled: true,
-    autoSaveOnFirstInstall: true,
-    archiveDir: '{{driveRoot}}/colab-apps/comfyui/snapshots',
-    archivePrefix: 'env',
-    paths: ['/content/ComfyUI', '/content/.venvs/comfyui'],
-    excludes: [
-      'content/ComfyUI/output',
-      'content/ComfyUI/input',
-      'content/ComfyUI/user',
-      'content/ComfyUI/extra_model_paths.yaml',
-      '**/__pycache__',
-    ],
-    fingerprintCmd:
-      `python3 -c 'import sys, torch; v=f"{sys.version_info.major}{sys.version_info.minor}"; c=torch.version.cuda; print(f"py{v}-cu"+c.replace(".","") if c else f"py{v}-nocuda")' 2>/dev/null || python3 -c 'import sys; print(f"py{sys.version_info.major}{sys.version_info.minor}-nocuda")'`,
-  },
-  lifecycle: {
-    workdir: '/content/ComfyUI',
-    runMode: 'service',
-    installScript: `set -euo pipefail
-if ! command -v uv >/dev/null 2>&1; then
-  pip install -q uv
-fi
-if [ ! -d /content/ComfyUI/.git ]; then
-  git clone --depth 1 https://github.com/comfyanonymous/ComfyUI.git /content/ComfyUI
-fi
-if [ ! -x /content/.venvs/comfyui/bin/python ]; then
-  uv venv --system-site-packages /content/.venvs/comfyui
-fi
-uv pip install --python /content/.venvs/comfyui/bin/python -r /content/ComfyUI/requirements.txt --exclude torch --exclude torchvision --exclude torchaudio 2>/dev/null || uv pip install --python /content/.venvs/comfyui/bin/python -r /content/ComfyUI/requirements.txt
-if [ "\${INSTALL_MANAGER:-true}" = "true" ] && [ ! -d /content/ComfyUI/custom_nodes/ComfyUI-Manager/.git ]; then
-  mkdir -p /content/ComfyUI/custom_nodes
-  git clone --depth 1 https://github.com/ltdrdata/ComfyUI-Manager.git /content/ComfyUI/custom_nodes/ComfyUI-Manager
-fi
-`,
-    startScript: `set -euo pipefail
-exec /content/.venvs/comfyui/bin/python /content/ComfyUI/main.py --listen 127.0.0.1 --port 8188 --extra-model-paths-config /content/ComfyUI/extra_model_paths.yaml \${EXTRA_ARGS:-}
-`,
-  },
-  ports: [
-    {
-      remotePort: 8188,
-      localPort: 0,
-      bindAddress: '127.0.0.1',
-      label: 'ComfyUI',
-      protocol: 'http',
-    },
-  ],
-  healthcheck: {
-    type: 'http',
-    url: 'http://127.0.0.1:8188/system_stats',
-    timeoutSec: 180,
-    intervalSec: 2,
-  },
-};
 
 const ACCELERATOR_BURN_RATE: Record<Accelerator, number> = {
   CPU: 0.07,
@@ -496,7 +375,7 @@ function normalizeEntries(entries: FileEntry[], loadedChildren: Map<string, File
     })
     .sort((a, b) => {
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
-      return a.name.localeCompare(b.name);
+      return a.name.localeCompare(b.name, getLanguage());
     });
 }
 
@@ -542,6 +421,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   terminalFallbackFont: 'PingFang SC',
   terminalFontSize: 12.5,
   showWelcomePage: true,
+  language: 'system',
 };
 
 const EMPTY_TELEMETRY: TelemetrySnapshot = {
@@ -744,8 +624,10 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const [uploads, setUploads] = useState<UploadProgress[]>([]);
   const [mountJob, setMountJob] = useState<DriveMountJob | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const [templates, setTemplates] = useState<AppTemplate[]>(
-    isDesktopInitial ? (cached?.templates ?? []) : [DEFAULT_COMFYUI_TEMPLATE],
+  const [templates, setTemplates] = useState<AppTemplate[]>(() =>
+    applyDemoTemplateOverrides(
+      isDesktopInitial ? (cached?.templates ?? []) : [DEFAULT_COMFYUI_TEMPLATE],
+    ),
   );
   const [deployments, setDeployments] = useState<DeploymentInfo[]>(
     isDesktopInitial ? (cached?.deployments ?? []) : [],
@@ -1100,9 +982,19 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       const next = await client.listTemplates();
       setTemplates(next);
     } catch (err) {
-      pushToast({ title: '刷新应用模板失败', detail: String(err), tone: 'error' });
+      pushToast({ title: t('store.toast.refreshTemplatesFailed'), detail: String(err), tone: 'error' });
     }
   }, [pushToast]);
+
+  useEffect(() => {
+    return subscribeTemplateUpdated(() => {
+      if (apiClientRef.current) {
+        void refreshTemplates();
+        return;
+      }
+      setTemplates((prev) => applyDemoTemplateOverrides(prev));
+    });
+  }, [refreshTemplates]);
 
   // Attach to live Go backend automatically when running inside Electron (or with ?api=...)
   useEffect(() => {
@@ -1204,14 +1096,14 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
             })
             .catch(() => {});
         }
-        pushToast({ title: `Google Drive 已挂载至 ${payload.mountPath}`, tone: 'success' });
+        pushToast({ title: t('store.toast.driveMounted', { path: payload.mountPath }), tone: 'success' });
       } else if (type === 'drive_mount_failed') {
         setMountJob((prev) =>
           prev && prev.jobId === payload.mountJobId
             ? { ...prev, logs: [...prev.logs, `[error] ${payload.error}`] }
             : prev,
         );
-        pushToast({ title: 'Drive 挂载失败', detail: payload.error, tone: 'error' });
+        pushToast({ title: t('store.toast.driveMountFailed'), detail: payload.error, tone: 'error' });
       } else if (type === 'terminal_created') {
         const term = data as unknown as TerminalInfo;
         if (term?.id && term.accountId && term.sessionName) {
@@ -1359,8 +1251,10 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       };
       setAccounts((prev) => [...prev, acct]);
       pushToast({
-        title: `已接入账号 ${cleanEmail}`,
-        detail: importedFrom ? `已从 ${importedFrom} 导入 Google 域 Cookie 并完成隔离授权` : '已完成独立凭证隔离配置',
+        title: t('store.toast.accountAdded', { email: cleanEmail }),
+        detail: importedFrom
+          ? t('store.toast.accountAddedImported', { source: importedFrom })
+          : t('store.toast.accountAddedIsolated'),
         tone: 'success',
       });
       return acct;
@@ -1375,15 +1269,15 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           .deleteAccount(accountId)
           .then(() => reloadLiveStateWith(apiClient))
           .then(() =>
-            pushToast({ title: '已移除账号', detail: '对应的本地 adc.json 与 sessions.json 已清理', tone: 'info' }),
+            pushToast({ title: t('store.toast.accountRemoved'), detail: t('store.toast.accountRemovedDetail'), tone: 'info' }),
           )
-          .catch((err) => pushToast({ title: '移除账号失败', detail: String(err), tone: 'error' }));
+          .catch((err) => pushToast({ title: t('store.toast.removeAccountFailed'), detail: String(err), tone: 'error' }));
         return;
       }
       setAccounts((prev) => prev.filter((a) => a.id !== accountId));
       setTerminals((prev) => prev.filter((t) => t.accountId !== accountId));
       setForwards((prev) => prev.filter((f) => f.accountId !== accountId));
-      pushToast({ title: '已移除账号', detail: '对应的本地 adc.json 与 sessions.json 已清理', tone: 'info' });
+      pushToast({ title: t('store.toast.accountRemoved'), detail: t('store.toast.accountRemovedDetail'), tone: 'info' });
     },
     [apiClient, pushToast, reloadLiveStateWith],
   );
@@ -1394,7 +1288,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         const ids = accountId ? [accountId] : accounts.map((a) => a.id);
         void Promise.all(ids.map((id) => apiClient.getUsage(id, true).catch(() => null)))
           .then(() => reloadLiveStateWith(apiClient))
-          .then(() => pushToast({ title: 'Compute Units 额度已刷新', tone: 'info' }));
+          .then(() => pushToast({ title: t('store.toast.quotaRefreshed'), tone: 'info' }));
         return;
       }
       setAccounts((prev) =>
@@ -1413,7 +1307,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           };
         }),
       );
-      pushToast({ title: 'Compute Units 额度已刷新', tone: 'info' });
+      pushToast({ title: t('store.toast.quotaRefreshed'), tone: 'info' });
     },
     [accounts, apiClient, pushToast, reloadLiveStateWith],
   );
@@ -1428,24 +1322,24 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       const cleanName = name.trim() || `${accelerator.toLowerCase()}-${Math.floor(Math.random() * 90 + 10)}`;
       const client = apiClientRef.current;
       if (client) {
-        pushToast({ title: `正在申请会话 ${cleanName}…`, detail: `${accelerator}${highMem ? ' · High-RAM' : ''}`, tone: 'info' });
+        pushToast({ title: t('store.toast.sessionRequesting', { name: cleanName }), detail: `${accelerator}${highMem ? ' · High-RAM' : ''}`, tone: 'info' });
         try {
           const s = await client.createSession(accountId, cleanName, accelerator, highMem);
           await reloadLiveStateWith(client);
           setActiveAccountId(accountId);
           setActiveSessionName(s.name);
-          pushToast({ title: `会话 ${s.name} 已就绪`, tone: 'success' });
+          pushToast({ title: t('store.toast.sessionReady', { name: s.name }), tone: 'success' });
           return s;
         } catch (err) {
           if (isSessionLimitError(err)) throw err;
-          pushToast({ title: `申请会话失败：${cleanName}`, detail: String(err), tone: 'error' });
+          pushToast({ title: t('store.toast.sessionRequestFailed', { name: cleanName }), detail: String(err), tone: 'error' });
           return null;
         }
       }
       if (isDesktopInitial) {
         pushToast({
-          title: '本地 Go 后端尚未就绪',
-          detail: '请稍候 1 秒后重试申请会话',
+          title: t('store.toast.backendNotReady'),
+          detail: t('store.toast.backendNotReadyRetrySession'),
           tone: 'warning',
         });
         return null;
@@ -1484,8 +1378,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       setActiveAccountId(accountId);
       setActiveSessionName(cleanName);
       pushToast({
-        title: `会话 ${cleanName} 已就绪`,
-        detail: `${accelerator}${highMem ? ' · High-RAM' : ''} · Compute Units 消耗速率已更新`,
+        title: t('store.toast.sessionReady', { name: cleanName }),
+        detail: t('store.toast.sessionReadyDetail', {
+          accelerator,
+          highRam: highMem ? ' · High-RAM' : '',
+        }),
         tone: 'success',
       });
       return newSession;
@@ -1542,13 +1439,13 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           const dep = await client.deployTemplate(accountId, sessionName, req);
           upsertDeployment(dep);
           pushToast({
-            title: `已启动模板部署：${dep.templateName}`,
+            title: t('store.toast.deployStarted', { name: dep.templateName }),
             detail: `${sessionName} · ${dep.deployId}`,
             tone: 'info',
           });
           return dep;
         } catch (err) {
-          pushToast({ title: `启动模板部署失败`, detail: String(err), tone: 'error' });
+          pushToast({ title: t('store.toast.deployStartFailed'), detail: String(err), tone: 'error' });
           return null;
         }
       }
@@ -1556,7 +1453,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
 
       const tpl = templatesRef.current.find((t) => t.id === req.templateId);
       if (!tpl) {
-        pushToast({ title: `未找到模板：${req.templateId}`, tone: 'error' });
+        pushToast({ title: t('store.toast.templateNotFound', { id: req.templateId }), tone: 'error' });
         return null;
       }
 
@@ -1571,8 +1468,8 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           cancelMockDeployment(existingActive.deployId);
         } else {
           pushToast({
-            title: `会话 ${sessionName} 已有活跃部署`,
-            detail: '请先停止当前部署或使用重新部署（replaceExisting）',
+            title: t('store.toast.sessionHasActiveDeploy', { name: sessionName }),
+            detail: t('store.toast.sessionHasActiveDeployHint'),
             tone: 'warning',
           });
           return null;
@@ -1832,7 +1729,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         try {
           await client.cancelDeployment(deployId);
         } catch (err) {
-          pushToast({ title: '停止/取消部署失败', detail: String(err), tone: 'error' });
+          pushToast({ title: t('store.toast.deployStopFailed'), detail: String(err), tone: 'error' });
         }
         return;
       }
@@ -1849,9 +1746,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         try {
           const updated = await client.saveDeploymentSnapshot(deployId);
           upsertDeployment(updated);
-          pushToast({ title: '环境快照已更新保存至 Drive', tone: 'success' });
+          pushToast({ title: t('store.toast.snapshotSaved'), tone: 'success' });
         } catch (err) {
-          pushToast({ title: '保存快照失败', detail: String(err), tone: 'error' });
+          pushToast({ title: t('store.toast.snapshotSaveFailed'), detail: String(err), tone: 'error' });
         }
         return;
       }
@@ -1865,7 +1762,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           current.status === 'saving_snapshot' ||
           current.phase === 'saving_snapshot';
         pushToast({
-          title: busy ? '快照操作正在进行中，请稍候' : '仅在部署运行中且已启用快照时可更新快照',
+          title: busy ? t('store.toast.snapshotBusy') : t('store.toast.snapshotUnavailable'),
           tone: 'warning',
         });
         return;
@@ -1893,7 +1790,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
             : d,
         ),
       );
-      pushToast({ title: '环境快照已更新保存至 Drive', tone: 'success' });
+      pushToast({ title: t('store.toast.snapshotSaved'), tone: 'success' });
     },
     [appendMockDeployLog, isDesktopInitial, pushToast, upsertDeployment],
   );
@@ -1905,9 +1802,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           .stopSession(accountId, sessionName)
           .then(async () => {
             await reloadLiveStateWith(apiClient);
-            pushToast({ title: `已停止会话 ${sessionName}`, tone: 'info' });
+            pushToast({ title: t('store.toast.sessionStopped', { name: sessionName }), tone: 'info' });
           })
-          .catch((err) => pushToast({ title: `停止会话失败`, detail: String(err), tone: 'error' }));
+          .catch((err) => pushToast({ title: t('store.toast.sessionStopFailed'), detail: String(err), tone: 'error' }));
         return;
       }
       setAccounts((prev) =>
@@ -1929,7 +1826,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           cancelMockDeployment(d.deployId);
         }
       }
-      pushToast({ title: `已停止会话 ${sessionName}`, detail: 'SSH 复用通道与本地端口转发已释放', tone: 'info' });
+      pushToast({ title: t('store.toast.sessionStopped', { name: sessionName }), detail: t('store.toast.sessionStoppedDetail'), tone: 'info' });
     },
     [apiClient, cancelMockDeployment, pushToast, reloadLiveStateWith],
   );
@@ -1938,16 +1835,18 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     (accountId: string, endpoint: string, name?: string) => {
       const targetName = (name || endpoint).trim();
       if (apiClient) {
-        pushToast({ title: `正在接管会话 ${targetName}…`, tone: 'info' });
+        pushToast({ title: t('store.toast.sessionAdopting', { name: targetName }), tone: 'info' });
         void apiClient
           .adoptSession(accountId, endpoint, targetName)
           .then(async () => {
             await reloadLiveStateWith(apiClient);
             setActiveAccountId(accountId);
             setActiveSessionName(targetName);
-            pushToast({ title: `已接管会话 ${targetName}`, tone: 'success' });
+            pushToast({ title: t('store.toast.sessionAdopted', { name: targetName }), tone: 'success' });
           })
-          .catch((err) => pushToast({ title: `接管会话失败：${targetName}`, detail: String(err), tone: 'error' }));
+          .catch((err) =>
+              pushToast({ title: t('store.toast.sessionAdoptFailed', { name: targetName }), detail: String(err), tone: 'error' }),
+            );
         return;
       }
       setAccounts((prev) =>
@@ -1962,7 +1861,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
               },
         ),
       );
-      pushToast({ title: `已接管会话 ${targetName}`, tone: 'success' });
+      pushToast({ title: t('store.toast.sessionAdopted', { name: targetName }), tone: 'success' });
     },
     [apiClient, pushToast, reloadLiveStateWith],
   );
@@ -1972,11 +1871,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       if (apiClient) {
         void apiClient
           .restartKernel(accountId, sessionName)
-          .then(() => pushToast({ title: `已重启内核：${sessionName}`, tone: 'success' }))
-          .catch((err) => pushToast({ title: `重启内核失败`, detail: String(err), tone: 'error' }));
+          .then(() => pushToast({ title: t('store.toast.kernelRestarted', { name: sessionName }), tone: 'success' }))
+          .catch((err) => pushToast({ title: t('store.toast.kernelRestartFailed'), detail: String(err), tone: 'error' }));
         return;
       }
-      pushToast({ title: `正在重启内核：${sessionName}`, detail: '已发送 colab restart-kernel 指令', tone: 'warning' });
+      pushToast({ title: t('store.toast.kernelRestarting', { name: sessionName }), detail: t('store.toast.kernelRestartingDetail'), tone: 'warning' });
     },
     [apiClient, pushToast],
   );
@@ -2004,7 +1903,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
               logs: [`$ colab --auth=adc drivemount -s ${sessionName} ${targetPath}`],
             });
           })
-          .catch((err) => pushToast({ title: '启动挂载失败', detail: String(err), tone: 'error' }));
+          .catch((err) => pushToast({ title: t('store.toast.mountStartFailed'), detail: String(err), tone: 'error' }));
         return;
       }
       const job: DriveMountJob = {
@@ -2058,7 +1957,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       });
       void apiClient
         .confirmDriveMount(job.jobId)
-        .catch((err) => pushToast({ title: '确认挂载失败', detail: String(err), tone: 'error' }));
+        .catch((err) => pushToast({ title: t('store.toast.mountConfirmFailed'), detail: String(err), tone: 'error' }));
       return;
     }
     setMountJob({
@@ -2091,8 +1990,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           : prev,
       );
       pushToast({
-        title: `Google Drive 已挂载至 ${job.mountPath}`,
-        detail: `${job.email} / ${job.sessionName} · 文件树已自动刷新`,
+        title: t('store.toast.driveMounted', { path: job.mountPath }),
+        detail: t('store.toast.driveMountedDetail', {
+          email: job.email,
+          session: job.sessionName,
+        }),
         tone: 'success',
       });
     }, 650);
@@ -2148,7 +2050,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           [key]: mergeDirChildren(prev[key] ?? [], dirPath, entries),
         }));
       } catch (err) {
-        pushToast({ title: `加载目录失败：${dirPath}`, detail: String(err), tone: 'error' });
+        pushToast({ title: t('store.toast.loadDirFailed', { path: dirPath }), detail: String(err), tone: 'error' });
       }
     },
     [activeAccount, activeSession, pushToast],
@@ -2159,22 +2061,22 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       const client = apiClientRef.current;
       if (client) {
         pushToast({
-          title: `正在连接 ${sessionName} SSH 终端…`,
-          detail: '首次连接需完成 SSH 握手，请稍候',
+          title: t('store.toast.terminalConnecting', { session: sessionName }),
+          detail: t('store.toast.terminalConnectingDetail'),
           tone: 'info',
         });
         try {
           const term = await client.createTerminal(accountId, sessionName, 120, 32);
           setTerminals((prev) => [...prev.filter((t) => t.id !== term.id), term]);
           pushToast({
-            title: `终端已连接：${sessionName}`,
-            detail: '复用 SSH 通道 · 256 KB 环形缓冲已启用',
+            title: t('store.toast.terminalConnected', { session: sessionName }),
+            detail: t('store.toast.terminalConnectedDetail'),
             tone: 'success',
           });
           return term;
         } catch (err) {
           pushToast({
-            title: `打开终端失败：${sessionName}`,
+            title: t('store.toast.terminalOpenFailed', { session: sessionName }),
             detail: String(err),
             tone: 'error',
           });
@@ -2183,8 +2085,8 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       }
       if (isDesktopInitial) {
         pushToast({
-          title: '本地 Go 后端尚未就绪',
-          detail: '请稍候 1 秒后重试打开终端',
+          title: t('store.toast.backendNotReady'),
+          detail: t('store.toast.backendNotReadyRetryTerminal'),
           tone: 'warning',
         });
         return null;
@@ -2199,7 +2101,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         maxBufferBytes: 262144,
       };
       setTerminals((prev) => [...prev, term]);
-      pushToast({ title: `已新建终端：${sessionName}`, detail: '复用现有 SSH 多路连接，避免 HTTP 429', tone: 'info' });
+      pushToast({
+        title: t('store.toast.terminalCreated', { session: sessionName }),
+        detail: t('store.toast.terminalCreatedDetail'),
+        tone: 'info',
+      });
       return term;
     },
     [isDesktopInitial, pushToast, settings.terminalShell],
@@ -2211,10 +2117,12 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       if (client) {
         void client
           .terminateTerminal(terminalId)
-          .catch((err) => pushToast({ title: '终止终端失败', detail: String(err), tone: 'error' }));
+          .catch((err) =>
+            pushToast({ title: t('store.toast.terminalTerminateFailed'), detail: String(err), tone: 'error' }),
+          );
       }
       setTerminals((prev) => prev.filter((t) => t.id !== terminalId));
-      pushToast({ title: '已终止远端终端进程', tone: 'info' });
+      pushToast({ title: t('store.toast.terminalTerminated'), tone: 'info' });
     },
     [pushToast],
   );
@@ -2230,7 +2138,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         for (const term of targets) {
           void client
             .terminateTerminal(term.id)
-            .catch((err) => pushToast({ title: '终止终端失败', detail: String(err), tone: 'error' }));
+            .catch((err) =>
+            pushToast({ title: t('store.toast.terminalTerminateFailed'), detail: String(err), tone: 'error' }),
+          );
         }
       }
       setTerminals((prev) =>
@@ -2251,14 +2161,22 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
               : t,
           ),
         );
-        pushToast({ title: '正在重连终端…', detail: '将从后端 256 KB 环形缓冲区回放输出', tone: 'info' });
+        pushToast({
+        title: t('store.toast.terminalReconnecting'),
+        detail: t('store.toast.terminalReconnectingDetail'),
+        tone: 'info',
+      });
         return;
       }
       if (isDesktopInitial) return;
       setTerminals((prev) => prev.map((t) => (t.id === terminalId ? { ...t, status: 'reconnecting' } : t)));
       window.setTimeout(() => {
         setTerminals((prev) => prev.map((t) => (t.id === terminalId ? { ...t, status: 'connected' } : t)));
-        pushToast({ title: '终端已无缝重连', detail: '已从 256 KB 环形缓冲区回放输出', tone: 'success' });
+        pushToast({
+        title: t('store.toast.terminalReconnected'),
+        detail: t('store.toast.terminalReconnectedDetail'),
+        tone: 'success',
+      });
       }, 700);
     },
     [isDesktopInitial, pushToast],
@@ -2283,13 +2201,16 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           });
           setForwards((prev) => [rule, ...prev.filter((f) => f.id !== rule.id)]);
           pushToast({
-            title: `端口 ${remotePort} 已转发至 ${rule.bindAddress}:${rule.localPort}`,
-            detail: '复用当前 SSH 连接动态透传',
+            title: t('store.toast.portForwarded', {
+              remotePort,
+              address: `${rule.bindAddress}:${rule.localPort}`,
+            }),
+            detail: t('store.toast.portForwardDetail'),
             tone: 'success',
           });
           return true;
         } catch (err) {
-          pushToast({ title: `端口 ${remotePort} 转发失败`, detail: String(err), tone: 'error' });
+          pushToast({ title: t('store.toast.portForwardFailed', { remotePort }), detail: String(err), tone: 'error' });
           return false;
         }
       }
@@ -2297,7 +2218,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       const desired = localPort && localPort > 0 ? localPort : remotePort;
       const usedPorts = new Set(forwards.map((f) => f.localPort));
       if (localPort && usedPorts.has(localPort)) {
-        pushToast({ title: `本地端口 ${localPort} 已被占用`, detail: '请指定其他端口或留空自动顺延', tone: 'error' });
+        pushToast({
+        title: t('store.toast.localPortInUse', { port: localPort }),
+        detail: t('store.toast.localPortInUseDetail'),
+        tone: 'error',
+      });
         return false;
       }
       let chosenLocal = desired;
@@ -2316,8 +2241,14 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       };
       setForwards((prev) => [rule, ...prev]);
       pushToast({
-        title: `端口 ${remotePort} 已转发至 ${bindAddress}:${chosenLocal}`,
-        detail: chosenLocal !== desired ? `原端口 ${desired} 占用，已自动顺延` : '复用当前 SSH 连接动态透传',
+        title: t('store.toast.portForwarded', {
+          remotePort,
+          address: `${bindAddress}:${chosenLocal}`,
+        }),
+        detail:
+          chosenLocal !== desired
+            ? t('store.toast.portAutoIncremented', { port: desired })
+            : t('store.toast.portForwardDetail'),
         tone: 'success',
       });
       return true;
@@ -2333,11 +2264,13 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         if (rule) {
           void client
             .unforwardPort(rule.accountId, rule.sessionName, forwardId)
-            .catch((err) => pushToast({ title: '停止端口转发失败', detail: String(err), tone: 'error' }));
+            .catch((err) =>
+          pushToast({ title: t('store.toast.portUnforwardFailed'), detail: String(err), tone: 'error' }),
+        );
         }
       }
       setForwards((prev) => prev.filter((f) => f.id !== forwardId));
-      pushToast({ title: '已停止端口转发', tone: 'info' });
+      pushToast({ title: t('store.toast.portUnforwarded'), tone: 'info' });
     },
     [forwards, pushToast],
   );
@@ -2351,7 +2284,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           .then((updated) => {
             setForwards((prev) => prev.map((f) => (f.id === forwardId ? updated : f)));
           })
-          .catch((err) => pushToast({ title: '切换绑定地址失败', detail: String(err), tone: 'error' }));
+          .catch((err) =>
+          pushToast({ title: t('store.toast.portBindSwitchFailed'), detail: String(err), tone: 'error' }),
+        );
         return;
       }
       if (isDesktopInitial) return;
@@ -2370,7 +2305,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         if (list.some((p) => p.port === port)) return prev;
         return { ...prev, [currentKey]: [{ port, process, protocol: 'tcp', source: 'ss -tlnp' }, ...list] };
       });
-      pushToast({ title: `发现新监听端口 ${port} (${process})`, detail: '可在端口转发面板一键映射到本地', tone: 'info' });
+      pushToast({
+        title: t('store.toast.portDiscovered', { port, process }),
+        detail: t('store.toast.portDiscoveredDetail'),
+        tone: 'info',
+      });
     },
     [currentKey, pushToast],
   );
@@ -2389,11 +2328,15 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
             .then(() => {
               setUploads((prev) => prev.filter((u) => u.id !== uid));
               void loadDir(targetDir);
-              pushToast({ title: `已上传 ${file.name}`, detail: `目标目录：${targetDir}`, tone: 'success' });
+              pushToast({
+              title: t('store.toast.fileUploaded', { name: file.name }),
+              detail: t('store.toast.fileUploadTarget', { dir: targetDir }),
+              tone: 'success',
+            });
             })
             .catch((err) => {
               setUploads((prev) => prev.filter((u) => u.id !== uid));
-              pushToast({ title: `上传失败：${file.name}`, detail: String(err), tone: 'error' });
+              pushToast({ title: t('store.toast.fileUploadFailed', { name: file.name }), detail: String(err), tone: 'error' });
             });
         });
         return;
@@ -2421,7 +2364,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           window.setTimeout(() => {
             setUploads((prev) => prev.filter((u) => u.id !== uid));
           }, 420);
-          pushToast({ title: `已上传 ${f.name}`, detail: `目标目录：${targetDir}`, tone: 'success' });
+          pushToast({
+            title: t('store.toast.fileUploaded', { name: f.name }),
+            detail: t('store.toast.fileUploadTarget', { dir: targetDir }),
+            tone: 'success',
+          });
         }, 620);
         return () => {
           window.clearTimeout(step1);
@@ -2460,10 +2407,17 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         );
         await Promise.all(parentDirs.map((dir) => loadDir(dir)));
         if (failed.length > 0) {
-          pushToast({ title: `部分文件删除失败`, detail: failed.join('；'), tone: 'error' });
+          pushToast({
+          title: t('store.toast.someFilesDeleteFailed'),
+          detail: failed.join(t('store.listSeparator')),
+          tone: 'error',
+        });
         } else {
           pushToast({
-            title: uniquePaths.length > 1 ? `已删除 ${uniquePaths.length} 项` : '已删除远端文件',
+            title:
+          uniquePaths.length > 1
+            ? t('store.toast.filesDeleted', { count: uniquePaths.length })
+            : t('store.toast.remoteFileDeleted'),
             detail: uniquePaths.length === 1 ? uniquePaths[0] : undefined,
             tone: 'info',
           });
@@ -2479,7 +2433,10 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         return { ...prev, [currentKey]: tree };
       });
       pushToast({
-        title: uniquePaths.length > 1 ? `已删除 ${uniquePaths.length} 项` : '已删除远端文件',
+        title:
+          uniquePaths.length > 1
+            ? t('store.toast.filesDeleted', { count: uniquePaths.length })
+            : t('store.toast.remoteFileDeleted'),
         detail: uniquePaths.length === 1 ? uniquePaths[0] : undefined,
         tone: 'info',
       });
@@ -2499,14 +2456,14 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
       if (!currentKey) return;
       const cleanName = name.trim();
       if (!cleanName || cleanName === '.' || cleanName === '..' || cleanName.includes('/')) {
-        throw new Error('目录名无效');
+        throw new Error(t('store.toast.invalidDirName'));
       }
       const targetPath = `${parentDir.replace(/\/$/, '')}/${cleanName}`;
       const client = apiClientRef.current;
       if (client && activeAccount && activeSession) {
         await client.mkdir(activeAccount.id, activeSession.name, targetPath);
         await loadDir(parentDir);
-        pushToast({ title: `已创建目录 ${cleanName}`, detail: targetPath, tone: 'success' });
+        pushToast({ title: t('store.toast.dirCreated', { name: cleanName }), detail: targetPath, tone: 'success' });
         return;
       }
       if (isDesktopInitial) return;
@@ -2516,7 +2473,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           { name: cleanName, path: targetPath, type: 'directory' },
         ]),
       }));
-      pushToast({ title: `已创建目录 ${cleanName}`, detail: targetPath, tone: 'success' });
+      pushToast({ title: t('store.toast.dirCreated', { name: cleanName }), detail: targetPath, tone: 'success' });
     },
     [activeAccount, activeSession, currentKey, isDesktopInitial, loadDir, pushToast],
   );
@@ -2563,11 +2520,18 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
           await loadDir(dir);
         }
         if (failed.length > 0) {
-          pushToast({ title: '部分文件移动失败', detail: failed.join('；'), tone: 'error' });
+          pushToast({
+          title: t('store.toast.someFilesMoveFailed'),
+          detail: failed.join(t('store.listSeparator')),
+          tone: 'error',
+        });
         } else {
           const actualTargets = Array.from(dirs).filter((d) => d !== targetDir);
           pushToast({
-            title: moved.length > 1 ? `已移动 ${moved.length} 项` : '已移动文件',
+            title:
+            moved.length > 1
+              ? t('store.toast.filesMoved', { count: moved.length })
+              : t('store.toast.fileMoved'),
             detail: actualTargets.length === 1 ? actualTargets[0] : targetDir,
             tone: 'success',
           });
@@ -2583,7 +2547,10 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         return { ...prev, [currentKey]: tree };
       });
       pushToast({
-        title: uniquePaths.length > 1 ? `已移动 ${uniquePaths.length} 项` : '已移动文件',
+        title:
+          uniquePaths.length > 1
+            ? t('store.toast.filesMoved', { count: uniquePaths.length })
+            : t('store.toast.fileMoved'),
         detail: targetDir,
         tone: 'success',
       });
@@ -2595,12 +2562,12 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     const client = apiClientRef.current;
     if (client && activeAccount && activeSession && !activeSession.remoteOnly) {
       void loadDir('/content').then(() => {
-        pushToast({ title: '文件树已同步', tone: 'info' });
+        pushToast({ title: t('store.toast.fileTreeSynced'), tone: 'info' });
       });
       return;
     }
     if (isDesktopInitial) return;
-    pushToast({ title: '文件树已同步', tone: 'info' });
+    pushToast({ title: t('store.toast.fileTreeSynced'), tone: 'info' });
   }, [activeAccount, activeSession, isDesktopInitial, loadDir, pushToast]);
 
   const updateSettings = useCallback(
@@ -2610,11 +2577,13 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
         if (apiClient) {
           void apiClient
             .saveSettings(merged)
-            .catch((err) => pushToast({ title: '保存设置失败', detail: String(err), tone: 'error' }));
+            .catch((err) =>
+              pushToast({ title: t('store.toast.saveSettingsFailed'), detail: String(err), tone: 'error' }),
+            );
         }
         return merged;
       });
-      pushToast({ title: '设置已保存', tone: 'success' });
+      pushToast({ title: t('store.toast.settingsSaved'), tone: 'success' });
     },
     [apiClient, pushToast],
   );
@@ -2688,7 +2657,11 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     flushPersistedState,
   };
 
-  return <DemoContext.Provider value={value}>{children}</DemoContext.Provider>;
+  return (
+    <DemoContext.Provider value={value}>
+      <I18nProvider language={settings.language}>{children}</I18nProvider>
+    </DemoContext.Provider>
+  );
 }
 
 export function useDemo() {

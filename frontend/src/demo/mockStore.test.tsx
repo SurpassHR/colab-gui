@@ -541,6 +541,7 @@ describe('DemoProvider last-exit snapshot & progressive hydration', () => {
     terminalFallbackFont: 'PingFang SC',
     terminalFontSize: 13,
     showWelcomePage: false,
+    language: 'system',
   };
 
   const CACHED_SESSION: SessionInfo = {

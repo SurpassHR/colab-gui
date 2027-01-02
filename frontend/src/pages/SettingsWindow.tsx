@@ -18,6 +18,7 @@ import type { AppSettings } from '../api/types';
 import { BrandIcon } from '../components/BrandIcon';
 import { Select } from '../components/Select';
 import { DemoProvider, useDemo } from '../demo/mockStore';
+import { useLanguage, useT } from '../i18n';
 import { McpConfigModal } from '../modals/McpConfigModal';
 import { getPlatformBridge } from '../platform/bridge';
 
@@ -43,6 +44,8 @@ const TERMINAL_FONTS = [
 
 function SettingsWindowContent() {
   const { settings, telemetry, updateSettings, toasts, dismissToast } = useDemo();
+  const t = useT();
+  const language = useLanguage();
   const bridge = getPlatformBridge();
   const isMacDesktop = bridge.isDesktop && bridge.platform === 'darwin';
 
@@ -114,16 +117,26 @@ function SettingsWindowContent() {
     try {
       const res = await bridge.checkForUpdates();
       if (res.status === 'available') {
-        setCheckFeedback(`发现新版本 v${res.version ?? ''}`);
+        setCheckFeedback(t('settings.app.updateAvailable', { version: res.version ?? '' }));
       } else if (res.status === 'up-to-date') {
-        setCheckFeedback(`已是最新版本${res.currentVersion ? ` (v${res.currentVersion})` : ''}`);
+        setCheckFeedback(
+          res.currentVersion
+            ? t('settings.app.upToDateWithVersion', { version: res.currentVersion })
+            : t('settings.app.upToDate'),
+        );
       } else if (res.status === 'disabled') {
-        setCheckFeedback('开发模式下未启用自动更新');
+        setCheckFeedback(t('settings.app.updateDisabled'));
       } else {
-        setCheckFeedback(`检查失败：${res.message || '网络异常'}`);
+        setCheckFeedback(
+          t('settings.app.updateFailed', { message: res.message || t('settings.app.networkError') }),
+        );
       }
     } catch (err) {
-      setCheckFeedback(`检查失败：${err instanceof Error ? err.message : '网络异常'}`);
+      setCheckFeedback(
+        t('settings.app.updateFailed', {
+          message: err instanceof Error ? err.message : t('settings.app.networkError'),
+        }),
+      );
     } finally {
       setCheckingUpdate(false);
     }
@@ -137,17 +150,17 @@ function SettingsWindowContent() {
             Boolean,
           ),
         ),
-      ].sort((a, b) => a.localeCompare(b)),
-    [installedFonts, draft.terminalFont, draft.terminalFallbackFont],
+      ].sort((a, b) => a.localeCompare(b, language)),
+    [installedFonts, draft.terminalFont, draft.terminalFallbackFont, language],
   );
 
   const navItems: Array<{ id: SettingsTabId; icon: React.ReactNode; label: string; keywords: string }> = [
-    { id: 'app', icon: <AppWindow className="h-3.5 w-3.5" />, label: '应用', keywords: 'app version update 版本 更新 关于' },
-    { id: 'terminal', icon: <Terminal className="h-3.5 w-3.5" />, label: '终端', keywords: 'shell zsh bash font locale 字体 字号 终端' },
-    { id: 'sftp', icon: <Folder className="h-3.5 w-3.5" />, label: 'SFTP', keywords: 'drive mount path 挂载 路径 文件' },
-    { id: 'mcp', icon: <Activity className="h-3.5 w-3.5" />, label: 'MCP 服务', keywords: 'mcp agent http endpoint 工具' },
-    { id: 'network', icon: <Globe className="h-3.5 w-3.5" />, label: '代理与网络', keywords: 'proxy port forward 代理 转发 端口' },
-    { id: 'system', icon: <Settings className="h-3.5 w-3.5" />, label: '系统', keywords: 'welcome browser cli 启动 浏览器' },
+    { id: 'app', icon: <AppWindow className="h-3.5 w-3.5" />, label: t('settings.tabs.app'), keywords: t('settings.tabs.app.keywords') },
+    { id: 'terminal', icon: <Terminal className="h-3.5 w-3.5" />, label: t('settings.tabs.terminal'), keywords: t('settings.tabs.terminal.keywords') },
+    { id: 'sftp', icon: <Folder className="h-3.5 w-3.5" />, label: t('settings.tabs.sftp'), keywords: t('settings.tabs.sftp.keywords') },
+    { id: 'mcp', icon: <Activity className="h-3.5 w-3.5" />, label: t('settings.tabs.mcp'), keywords: t('settings.tabs.mcp.keywords') },
+    { id: 'network', icon: <Globe className="h-3.5 w-3.5" />, label: t('settings.tabs.network'), keywords: t('settings.tabs.network.keywords') },
+    { id: 'system', icon: <Settings className="h-3.5 w-3.5" />, label: t('settings.tabs.system'), keywords: t('settings.tabs.system.keywords') },
   ];
 
   const visibleTabs = useMemo(() => {
@@ -157,7 +170,7 @@ function SettingsWindowContent() {
       (item) => item.label.toLowerCase().includes(q) || item.keywords.includes(q),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery]);
+  }, [searchQuery, language]);
 
   const mcp = telemetry.mcp;
 
@@ -167,13 +180,13 @@ function SettingsWindowContent() {
       <header className="app-drag shrink-0 border-b border-[#252c38] bg-[#151920] px-4 pb-2.5 pt-3">
         <div className="flex items-center justify-between">
           <div className={`text-sm font-semibold tracking-tight ${isMacDesktop ? 'pl-[64px]' : ''}`}>
-            设置
+            {t('settings.title')}
           </div>
           {!isMacDesktop && (
             <button
               type="button"
               onClick={() => void bridge.closeWindow()}
-              aria-label="关闭设置窗口"
+              aria-label={t('settings.closeWindow')}
               className="app-no-drag flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-text-primary"
             >
               <X className="h-3.5 w-3.5" />
@@ -191,7 +204,7 @@ function SettingsWindowContent() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索设置"
+              placeholder={t('settings.search.placeholder')}
               className="h-8 w-full rounded-lg bg-transparent pl-8 pr-2 text-xs text-text-primary placeholder:text-text-muted focus:bg-panel focus:outline-none"
             />
           </div>
@@ -215,7 +228,7 @@ function SettingsWindowContent() {
               );
             })}
             {visibleTabs.length === 0 && (
-              <div className="px-2.5 py-3 text-xs text-text-muted">没有匹配的设置项</div>
+              <div className="px-2.5 py-3 text-xs text-text-muted">{t('settings.search.noResults')}</div>
             )}
           </nav>
         </aside>
@@ -231,9 +244,26 @@ function SettingsWindowContent() {
                     Colab GUI
                   </div>
                   <div className="mt-0.5 font-mono text-sm tabular-nums text-text-muted">
-                    {appVersion || '桌面工作台'}
+                    {appVersion || t('settings.app.subtitle')}
                   </div>
                 </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-text-secondary">
+                  {t('settings.app.language')}
+                </label>
+                <Select
+                  value={draft.language}
+                  onChange={(value) =>
+                    patchDraft({ language: value as AppSettings['language'] })
+                  }
+                  options={[
+                    { value: 'system', label: t('settings.app.language.system') },
+                    { value: 'zh-CN', label: t('settings.app.language.zhCN') },
+                    { value: 'en-US', label: t('settings.app.language.enUS') },
+                  ]}
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
@@ -248,7 +278,7 @@ function SettingsWindowContent() {
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" />
                   )}
-                  检查更新
+                  {t('settings.app.checkUpdate')}
                 </button>
                 {checkFeedback && (
                   <span className="text-xs text-text-secondary">{checkFeedback}</span>
@@ -265,8 +295,8 @@ function SettingsWindowContent() {
                 >
                   <Bug className="h-4 w-4 shrink-0 text-text-secondary" />
                   <span>
-                    <div className="text-sm font-medium text-text-primary">反馈问题</div>
-                    <div className="mt-0.5 text-xs text-text-muted">生成 GitHub issue</div>
+                    <div className="text-sm font-medium text-text-primary">{t('settings.app.feedback')}</div>
+                    <div className="mt-0.5 text-xs text-text-muted">{t('settings.app.feedbackHint')}</div>
                   </span>
                 </button>
                 <button
@@ -277,7 +307,7 @@ function SettingsWindowContent() {
                   <ExternalLink className="h-4 w-4 shrink-0 text-text-secondary" />
                   <span>
                     <div className="text-sm font-medium text-text-primary">GitHub</div>
-                    <div className="mt-0.5 text-xs text-text-muted">源代码与发布包</div>
+                    <div className="mt-0.5 text-xs text-text-muted">{t('settings.app.githubHint')}</div>
                   </span>
                 </button>
                 <button
@@ -289,8 +319,8 @@ function SettingsWindowContent() {
                 >
                   <FileText className="h-4 w-4 shrink-0 text-text-secondary" />
                   <span>
-                    <div className="text-sm font-medium text-text-primary">更新内容</div>
-                    <div className="mt-0.5 text-xs text-text-muted">查看发布说明</div>
+                    <div className="text-sm font-medium text-text-primary">{t('settings.app.changelog')}</div>
+                    <div className="mt-0.5 text-xs text-text-muted">{t('settings.app.changelogHint')}</div>
                   </span>
                 </button>
               </div>
@@ -299,10 +329,10 @@ function SettingsWindowContent() {
 
           {activeTab === 'terminal' && (
             <div className="max-w-lg space-y-4">
-              <h2 className="text-base font-semibold">终端</h2>
+              <h2 className="text-base font-semibold">{t('settings.terminal.title')}</h2>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-text-secondary">默认 Shell</label>
+                  <label className="block text-xs font-medium text-text-secondary">{t('settings.terminal.defaultShell')}</label>
                   <Select
                     value={draft.terminalShell}
                     onChange={(value) => patchDraft({ terminalShell: value as 'zsh' | 'bash' })}
@@ -314,7 +344,7 @@ function SettingsWindowContent() {
                 </div>
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-text-secondary">
-                    Locale（LANG / LC_ALL）
+                    {t('settings.terminal.locale')}
                   </label>
                   <input
                     type="text"
@@ -324,7 +354,7 @@ function SettingsWindowContent() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-text-secondary">终端字体</label>
+                  <label className="block text-xs font-medium text-text-secondary">{t('settings.terminal.font')}</label>
                   <Select
                     value={draft.terminalFont}
                     onChange={(value) => patchDraft({ terminalFont: value })}
@@ -333,12 +363,12 @@ function SettingsWindowContent() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-medium text-text-secondary">Fallback 字体</label>
+                  <label className="block text-xs font-medium text-text-secondary">{t('settings.terminal.fallbackFont')}</label>
                   <Select
                     value={draft.terminalFallbackFont}
                     onChange={(value) => patchDraft({ terminalFallbackFont: value })}
                     options={[
-                      { value: '', label: '无（不指定）' },
+                      { value: '', label: t('settings.terminal.noFallback') },
                       ...availableFonts.map((font) => ({ value: font, label: font })),
                     ]}
                     filterable
@@ -346,7 +376,7 @@ function SettingsWindowContent() {
                 </div>
                 <div className="space-y-1.5">
                   <label className="block text-xs font-medium text-text-secondary">
-                    终端字号（8–40 px）
+                    {t('settings.terminal.fontSize')}
                   </label>
                   <input
                     type="number"
@@ -364,9 +394,9 @@ function SettingsWindowContent() {
               <div className="divide-y divide-[#252c38] pt-2 text-xs">
                 <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
                   <div>
-                    <div className="font-medium text-text-primary">缺少 zsh 时静默安装</div>
+                    <div className="font-medium text-text-primary">{t('settings.terminal.autoInstallZsh')}</div>
                     <div className="mt-0.5 text-[11px] text-text-muted">
-                      在远端 Colab VM 上通过 apt-get 自动安装 zsh
+                      {t('settings.terminal.autoInstallZshHint')}
                     </div>
                   </div>
                   <input
@@ -378,9 +408,9 @@ function SettingsWindowContent() {
                 </label>
                 <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
                   <div>
-                    <div className="font-medium text-text-primary">缺少 Oh My Zsh 时静默安装</div>
+                    <div className="font-medium text-text-primary">{t('settings.terminal.autoInstallOhMyZsh')}</div>
                     <div className="mt-0.5 text-[11px] text-text-muted">
-                      无人值守安装到 ~/.oh-my-zsh，不覆盖已有 .zshrc
+                      {t('settings.terminal.autoInstallOhMyZshHint')}
                     </div>
                   </div>
                   <input
@@ -394,7 +424,7 @@ function SettingsWindowContent() {
                   <div>
                     <div className="font-medium text-text-primary">zsh-syntax-highlighting</div>
                     <div className="mt-0.5 text-[11px] text-text-muted">
-                      开启 zsh 命令语法高亮（自动安装插件到 ~/.oh-my-zsh/custom/plugins）
+                      {t('settings.terminal.zshSyntaxHighlightingHint')}
                     </div>
                   </div>
                   <input
@@ -410,7 +440,7 @@ function SettingsWindowContent() {
                   <div>
                     <div className="font-medium text-text-primary">zsh-autosuggestions</div>
                     <div className="mt-0.5 text-[11px] text-text-muted">
-                      根据历史命令显示灰色自动建议
+                      {t('settings.terminal.zshAutosuggestionsHint')}
                     </div>
                   </div>
                   <input
@@ -422,9 +452,9 @@ function SettingsWindowContent() {
                 </label>
                 <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
                   <div>
-                    <div className="font-medium text-text-primary">robbyrussell 主题</div>
+                    <div className="font-medium text-text-primary">{t('settings.terminal.robbyrussell')}</div>
                     <div className="mt-0.5 text-[11px] text-text-muted">
-                      设置 ZSH_THEME=&quot;robbyrussell&quot;
+                      {t('settings.terminal.robbyrussellHint')}
                     </div>
                   </div>
                   <input
@@ -442,10 +472,10 @@ function SettingsWindowContent() {
 
           {activeTab === 'sftp' && (
             <div className="max-w-lg space-y-4">
-              <h2 className="text-base font-semibold">SFTP</h2>
+              <h2 className="text-base font-semibold">{t('settings.sftp.title')}</h2>
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-text-secondary">
-                  默认 Google Drive 挂载路径
+                  {t('settings.sftp.defaultMountPath')}
                 </label>
                 <input
                   type="text"
@@ -459,39 +489,39 @@ function SettingsWindowContent() {
 
           {activeTab === 'mcp' && (
             <div className="max-w-lg space-y-4 text-xs">
-              <h2 className="text-base font-semibold">MCP 服务</h2>
+              <h2 className="text-base font-semibold">{t('settings.mcp.title')}</h2>
               <div className="flex items-center justify-between">
-                <span className="text-text-secondary">本地 Streamable HTTP 端点</span>
+                <span className="text-text-secondary">{t('settings.mcp.localEndpoint')}</span>
                 <span
                   className={`rounded px-2 py-0.5 font-medium ${
                     mcp?.enabled ? 'bg-teal-soft text-teal-accent' : 'bg-panel text-text-muted'
                   }`}
                 >
-                  {mcp?.enabled ? '运行中' : '未启用'}
+                  {mcp?.enabled ? t('settings.mcp.running') : t('settings.mcp.disabled')}
                 </span>
               </div>
               <div className="truncate rounded-lg bg-panel px-3 py-2 font-mono text-text-secondary">
                 {mcp?.endpoint ?? '/mcp'}
               </div>
               <div className="text-text-muted">
-                {mcp?.discoveryReady ? `发现文件已就绪：${mcp.discoveryFile}` : '发现文件尚未写入'}
+                {mcp?.discoveryReady ? t('settings.mcp.discoveryReady', { file: mcp.discoveryFile ?? '' }) : t('settings.mcp.discoveryPending')}
               </div>
               <button
                 type="button"
                 onClick={() => setMcpWizardOpen(true)}
                 className="rounded-lg bg-amber-soft px-3.5 py-2 font-medium text-amber-accent hover:bg-amber-accent/25"
               >
-                打开 MCP 配置向导
+                {t('settings.mcp.openWizard')}
               </button>
             </div>
           )}
 
           {activeTab === 'network' && (
             <div className="max-w-lg space-y-4">
-              <h2 className="text-base font-semibold">代理与网络</h2>
+              <h2 className="text-base font-semibold">{t('settings.network.title')}</h2>
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-text-secondary">
-                  应用内代理覆盖（留空则继承系统环境变量）
+                  {t('settings.network.proxyLabel')}
                 </label>
                 <input
                   type="text"
@@ -503,9 +533,9 @@ function SettingsWindowContent() {
               </div>
               <label className="flex cursor-pointer items-center justify-between gap-4 border-t border-[#252c38] pt-3 text-xs">
                 <div>
-                  <div className="font-medium text-text-primary">自动转发新发现的远端端口</div>
+                  <div className="font-medium text-text-primary">{t('settings.network.autoForward')}</div>
                   <div className="mt-0.5 text-[11px] text-text-muted">
-                    默认关闭；开启后检测到新监听端口时自动映射至 127.0.0.1
+                    {t('settings.network.autoForwardHint')}
                   </div>
                 </div>
                 <input
@@ -520,10 +550,10 @@ function SettingsWindowContent() {
 
           {activeTab === 'system' && (
             <div className="max-w-lg space-y-4">
-              <h2 className="text-base font-semibold">系统</h2>
+              <h2 className="text-base font-semibold">{t('settings.system.title')}</h2>
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-text-secondary">
-                  colab 可执行文件路径
+                  {t('settings.system.colabBinaryPath')}
                 </label>
                 <input
                   type="text"
@@ -534,7 +564,7 @@ function SettingsWindowContent() {
               </div>
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-text-secondary">
-                  Google 授权浏览器策略
+                  {t('settings.system.authBrowserPolicy')}
                 </label>
                 <Select
                   value={draft.authBrowserMode}
@@ -542,16 +572,16 @@ function SettingsWindowContent() {
                     patchDraft({ authBrowserMode: value as 'electron' | 'chrome' })
                   }
                   options={[
-                    { value: 'electron', label: 'Electron 内置隔离分区（默认，清理 Electron UA）' },
-                    { value: 'chrome', label: '独立外部 Chrome / Chromium 配置目录' },
+                    { value: 'electron', label: t('settings.system.authBrowserElectron') },
+                    { value: 'chrome', label: t('settings.system.authBrowserChrome') },
                   ]}
                 />
               </div>
               <label className="flex cursor-pointer items-center justify-between gap-4 border-t border-[#252c38] pt-3 text-xs">
                 <div>
-                  <div className="font-medium text-text-primary">启动时打开资源中心</div>
+                  <div className="font-medium text-text-primary">{t('settings.system.showWelcome')}</div>
                   <div className="mt-0.5 text-[11px] text-text-muted">
-                    开启：启动不自动恢复终端标签；关闭：恢复上次未关闭的终端会话
+                    {t('settings.system.showWelcomeHint')}
                   </div>
                 </div>
                 <input
@@ -569,7 +599,7 @@ function SettingsWindowContent() {
       {/* Show save bar only when user modifies a setting */}
       {dirty && (
         <footer className="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-[#252c38] bg-[#151920] px-5">
-          <span className="mr-auto text-xs text-amber-accent">有未保存的更改</span>
+          <span className="mr-auto text-xs text-amber-accent">{t('settings.footer.unsaved')}</span>
           <button
             type="button"
             onClick={() => {
@@ -578,14 +608,14 @@ function SettingsWindowContent() {
             }}
             className="h-8 rounded-md px-3 text-xs text-text-secondary hover:bg-hover hover:text-text-primary"
           >
-            放弃
+            {t('settings.footer.discard')}
           </button>
           <button
             type="button"
             onClick={handleSave}
             className="h-8 rounded-md bg-amber-accent px-4 text-xs font-semibold text-[#111419] hover:opacity-90"
           >
-            保存设置
+            {t('settings.footer.save')}
           </button>
         </footer>
       )}

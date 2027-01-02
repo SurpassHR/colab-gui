@@ -173,6 +173,7 @@ export interface AppSettings {
   terminalFallbackFont: string;
   terminalFontSize: number;
   showWelcomePage: boolean;
+  language: 'system' | 'zh-CN' | 'en-US';
 }
 
 export interface ToastMessage {

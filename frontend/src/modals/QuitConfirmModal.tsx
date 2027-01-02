@@ -3,6 +3,7 @@ import { Loader2, Power } from 'lucide-react';
 import { ModalDialog } from '../components/ModalDialog';
 import { useDemo } from '../demo/mockStore';
 import { getPlatformBridge } from '../platform/bridge';
+import { useT } from '../i18n';
 
 interface QuitConfirmModalProps {
   open: boolean;
@@ -11,6 +12,7 @@ interface QuitConfirmModalProps {
 }
 
 export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmModalProps) {
+  const t = useT();
   const { accounts, apiClient, stopSession, flushPersistedState } = useDemo();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -84,7 +86,7 @@ export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmMod
       targets.forEach((s) => stopSession(s.accountId, s.sessionName));
     }
     if (failures.length > 0) {
-      setError(`部分会话关闭失败：${failures.join('；')}`);
+      setError(t('modals.quitConfirm.partialCloseFailed', { failures: failures.join('；') }));
       setBusy(false);
       return;
     }
@@ -97,11 +99,11 @@ export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmMod
   return (
     <ModalDialog
       open={open}
-      title="退出应用"
+      title={t('modals.quitConfirm.title')}
       subtitle={
         sessions.length > 0
-          ? '选择要关闭的远端会话；未选中的会话会继续运行并可能继续消耗 Compute Units。'
-          : '当前没有运行中的会话，可以直接退出。'
+          ? t('modals.quitConfirm.subtitleWithSessions')
+          : t('modals.quitConfirm.subtitleNoSessions')
       }
       onClose={cancelAndClose}
     >
@@ -109,7 +111,7 @@ export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmMod
         {sessions.length > 0 && (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs text-text-secondary">
-              <span>运行中的会话 ({sessions.length})</span>
+              <span>{t('modals.quitConfirm.runningSessions', { count: sessions.length })}</span>
               <button
                 type="button"
                 onClick={() =>
@@ -119,7 +121,7 @@ export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmMod
                 }
                 className="text-[11px] font-medium text-amber-accent hover:underline"
               >
-                {allSelected ? '取消全选' : '全选'}
+                {allSelected ? t('modals.quitConfirm.deselectAll') : t('modals.quitConfirm.selectAll')}
               </button>
             </div>
             <div className="workbench-scroll max-h-64 space-y-2 overflow-y-auto">
@@ -140,7 +142,7 @@ export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmMod
                     </div>
                     <div className="truncate text-[11px] text-text-muted">
                       {session.email} · {session.accelerator}
-                      {session.remoteOnly ? ' · 云端占用' : ''}
+                      {session.remoteOnly ? ` · ${t('modals.quitConfirm.remoteOccupied')}` : ''}
                     </div>
                   </div>
                 </label>
@@ -162,7 +164,7 @@ export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmMod
             onClick={cancelAndClose}
             className="h-8 rounded-md px-3 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
           >
-            取消
+            {t('modals.quitConfirm.cancel')}
           </button>
           <button
             type="button"
@@ -170,7 +172,7 @@ export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmMod
             onClick={() => void stopAndQuit([])}
             className="h-8 rounded-md bg-raised px-3 text-xs font-medium text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
           >
-            都不关并退出
+            {t('modals.quitConfirm.quitWithoutClosing')}
           </button>
           <button
             type="button"
@@ -183,8 +185,9 @@ export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmMod
             ) : (
               <Power className="h-3.5 w-3.5" />
             )}
-            关闭选中并退出
-            {selected.size > 0 ? ` (${selected.size})` : ''}
+            {selected.size > 0
+              ? t('modals.quitConfirm.closeSelectedAndQuitCount', { count: selected.size })
+              : t('modals.quitConfirm.closeSelectedAndQuit')}
           </button>
           <button
             type="button"
@@ -192,7 +195,7 @@ export function QuitConfirmModal({ open, onClose, onBeforeQuit }: QuitConfirmMod
             onClick={() => void stopAndQuit(sessions)}
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-teal-soft px-3 text-xs font-semibold text-teal-accent transition-colors hover:bg-teal-accent/25 disabled:opacity-50"
           >
-            全部关闭并退出
+            {t('modals.quitConfirm.closeAllAndQuit')}
           </button>
         </div>
       </div>

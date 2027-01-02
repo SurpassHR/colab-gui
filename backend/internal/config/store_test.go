@@ -69,3 +69,40 @@ func TestBuildSubprocessEnvSetsADCAndProxy(t *testing.T) {
 		t.Fatalf("proxy override not applied: %+v", m)
 	}
 }
+
+func TestSettingsLanguageNormalization(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewStore(filepath.Join(dir, "colab-gui"))
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+
+	cfg := DefaultSettings()
+	if cfg.Language != "system" {
+		t.Fatalf("expected default language system, got %q", cfg.Language)
+	}
+
+	cfg.Language = "en-US"
+	if err := s.SaveSettings(cfg); err != nil {
+		t.Fatalf("SaveSettings failed: %v", err)
+	}
+	loaded, err := s.LoadSettings()
+	if err != nil {
+		t.Fatalf("LoadSettings failed: %v", err)
+	}
+	if loaded.Language != "en-US" {
+		t.Fatalf("expected en-US, got %q", loaded.Language)
+	}
+
+	cfg.Language = "klingon"
+	if err := s.SaveSettings(cfg); err != nil {
+		t.Fatalf("SaveSettings failed: %v", err)
+	}
+	loaded, err = s.LoadSettings()
+	if err != nil {
+		t.Fatalf("LoadSettings failed: %v", err)
+	}
+	if loaded.Language != "system" {
+		t.Fatalf("expected invalid language to normalize to system, got %q", loaded.Language)
+	}
+}

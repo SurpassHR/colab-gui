@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Accelerator, DeploymentInfo } from '../api/types';
 import { useDemo } from '../demo/mockStore';
+import { getLanguage, useT } from '../i18n';
 import { getPlatformBridge } from '../platform/bridge';
 import { DEPLOY_STATUS_LABELS, isTerminalDeploymentStatus } from './DeployLogPanel';
 
@@ -47,7 +48,7 @@ function findSessionDeployment(
   if (matches.length === 0) return undefined;
   const active = matches.find((d) => !isTerminalDeploymentStatus(d.status));
   if (active) return active;
-  return [...matches].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  return [...matches].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt, getLanguage()))[0];
 }
 
 function formatEstimatedHours(balance: number, rate: number): string | null {
@@ -73,6 +74,7 @@ export function AccountsPanel({
   onOpenTerminal,
   onOpenDeployLog,
 }: AccountsPanelProps) {
+  const t = useT();
   const {
     accounts,
     deployments,
@@ -104,8 +106,8 @@ export function AccountsPanel({
   ) => {
     await getPlatformBridge().openColabWeb(accountId, url, browser, profileDirectory);
     pushToast({
-      title: `已在账号对应 Chrome Profile 打开 ${sessionName}`,
-      detail: '连接至当前 CLI 会话对应的网页版 Colab',
+      title: t('panels.accounts.openedWebTitle', { session: sessionName }),
+      detail: t('panels.accounts.openedWebDetail'),
       tone: 'info',
     });
   };
@@ -115,13 +117,13 @@ export function AccountsPanel({
       {/* Compact toolbar */}
       <div className="flex items-center justify-between gap-2 border-b border-[#252c38] bg-[#151920] px-2.5 py-1.5">
         <span className="truncate text-[11px] font-medium text-text-secondary tabular-nums">
-          {accounts.length} 账号 · {totalSessions} 会话
+          {t('panels.accounts.summary', { accounts: accounts.length, sessions: totalSessions })}
         </span>
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => refreshUsage()}
-            title="刷新全部 Compute Units 额度"
+            title={t('panels.accounts.refreshUsage')}
             className="flex h-6 w-6 items-center justify-center rounded text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
           >
             <RefreshCw className={`h-3 w-3 ${isSyncing ? 'animate-spin text-amber-accent' : ''}`} />
@@ -132,7 +134,7 @@ export function AccountsPanel({
             className="inline-flex h-6 items-center gap-1 rounded bg-amber-soft px-1.5 text-[11px] font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"
           >
             <UserPlus className="h-3 w-3" />
-            添加账号
+            {t('panels.accounts.addAccount')}
           </button>
         </div>
       </div>
@@ -147,7 +149,7 @@ export function AccountsPanel({
           >
             {totalBalance.toFixed(0)}
           </div>
-          <div className="mt-0.5 text-[10px] leading-none text-text-muted">总 CU</div>
+          <div className="mt-0.5 text-[10px] leading-none text-text-muted">{t('panels.accounts.totalCu')}</div>
         </div>
         <div className="rounded bg-canvas px-1 py-1">
           <div className="font-mono text-xs font-semibold leading-tight tabular-nums text-text-primary">
@@ -159,13 +161,13 @@ export function AccountsPanel({
           <div className="font-mono text-xs font-semibold leading-tight tabular-nums text-teal-accent">
             {totalSessions}
           </div>
-          <div className="mt-0.5 text-[10px] leading-none text-text-muted">运行</div>
+          <div className="mt-0.5 text-[10px] leading-none text-text-muted">{t('panels.accounts.running')}</div>
         </div>
         <div className="rounded bg-canvas px-1 py-1">
           <div className="font-mono text-xs font-semibold leading-tight tabular-nums text-[#60a5fa]">
             {forwards.length}
           </div>
-          <div className="mt-0.5 text-[10px] leading-none text-text-muted">转发</div>
+          <div className="mt-0.5 text-[10px] leading-none text-text-muted">{t('panels.accounts.forwards')}</div>
         </div>
       </div>
 
@@ -173,7 +175,7 @@ export function AccountsPanel({
       <div className="workbench-scroll flex-1 divide-y divide-[#252c38] overflow-y-auto">
         {accounts.length === 0 ? (
           <div className="px-3 py-6 text-center text-xs text-text-muted">
-            暂无 Google 账号，点击右上角添加
+            {t('panels.accounts.empty')}
           </div>
         ) : (
           accounts.map((acct) => {
@@ -227,7 +229,7 @@ export function AccountsPanel({
                   <button
                     type="button"
                     onClick={() => onOpenNewSession(acct.id)}
-                    title="在此账号新建会话"
+                    title={t('panels.accounts.newSessionTitle')}
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-secondary transition-colors hover:bg-amber-soft hover:text-amber-accent"
                   >
                     <Plus className="h-3 w-3" />
@@ -235,7 +237,7 @@ export function AccountsPanel({
                   <button
                     type="button"
                     onClick={() => removeAccount(acct.id)}
-                    title="移除账号"
+                    title={t('panels.accounts.removeAccountTitle')}
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-text-muted transition-colors hover:bg-danger-soft hover:text-danger"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -254,12 +256,12 @@ export function AccountsPanel({
                   <span className="font-mono text-text-secondary">
                     {acct.usage.consumptionRateHourly.toFixed(2)}/hr
                   </span>
-                  {estHours && <span className="text-text-muted">余 ~{estHours}</span>}
+                  {estHours && <span className="text-text-muted">{t('panels.accounts.remaining', { hours: estHours })}</span>}
                   <span
                     className="ml-auto font-mono text-[10px] text-text-muted"
-                    title={`远端已分配 ${acct.usage.assignmentsCount} 台运行时`}
+                    title={t('panels.accounts.assignmentsTitle', { count: acct.usage.assignmentsCount })}
                   >
-                    {acct.usage.assignmentsCount} 台
+                    {t('panels.accounts.assignments', { count: acct.usage.assignmentsCount })}
                     {acct.browser ? ` · ${acct.browser}` : ''}
                   </span>
                 </div>
@@ -297,14 +299,14 @@ export function AccountsPanel({
                 <div className="mt-1.5 divide-y divide-[#252c38]/80 overflow-hidden rounded-md bg-raised/55">
                   {acct.sessions.length === 0 ? (
                     <div className="flex items-center justify-between px-2 py-1.5 text-[11px] text-text-muted">
-                      <span>暂无活动会话</span>
+                      <span>{t('panels.accounts.noActiveSessions')}</span>
                       <button
                         type="button"
                         onClick={() => onOpenNewSession(acct.id)}
                         className="inline-flex items-center gap-0.5 text-amber-accent hover:underline"
                       >
                         <Plus className="h-3 w-3" />
-                        新建
+                        {t('panels.accounts.new')}
                       </button>
                     </div>
                   ) : (
@@ -321,13 +323,13 @@ export function AccountsPanel({
                       let statusText = session.driveMounted ? 'DRV' : '—';
                       let statusClass = session.driveMounted ? 'text-teal-accent' : 'text-text-muted';
                       if (session.remoteOnly) {
-                        statusText = '远端';
+                        statusText = t('panels.accounts.statusRemote');
                         statusClass = 'text-amber-accent';
                       } else if (deployFailed) {
-                        statusText = '报错';
+                        statusText = t('panels.accounts.statusError');
                         statusClass = 'text-danger';
                       } else if (deployBusy) {
-                        statusText = '部署';
+                        statusText = t('panels.accounts.statusDeploying');
                         statusClass = 'text-amber-accent';
                       }
 
@@ -364,10 +366,10 @@ export function AccountsPanel({
                               className={`text-right text-[10.5px] font-medium ${statusClass}`}
                               title={
                                 session.remoteOnly
-                                  ? '云端占用（外部创建，可接管或停止释放）'
+                                  ? t('panels.accounts.remoteTitle')
                                   : session.driveMounted
-                                    ? `Drive 已挂载: ${session.mountPath}`
-                                    : '未挂载 Drive'
+                                    ? t('panels.accounts.driveMountedTitle', { path: session.mountPath })
+                                    : t('panels.accounts.driveUnmountedTitle')
                               }
                             >
                               {statusText}
@@ -388,7 +390,7 @@ export function AccountsPanel({
                                   <button
                                     type="button"
                                     onClick={() => onOpenDeployLog?.(sessionDeploy)}
-                                    title="打开部署日志"
+                                    title={t('panels.accounts.openDeployLog')}
                                     className={`inline-flex max-w-[132px] items-center gap-1 rounded px-1 py-0.5 text-[10px] font-medium transition-opacity hover:opacity-85 ${
                                       deployFailed
                                         ? 'bg-danger-soft text-danger'
@@ -427,16 +429,16 @@ export function AccountsPanel({
                                     onClick={() =>
                                       adoptSession(acct.id, session.endpoint ?? session.name, session.name)
                                     }
-                                    title="接管该远端会话，将其写入本地会话存储后可打开终端/文件/转发"
+                                    title={t('panels.accounts.adoptTitle')}
                                     className="inline-flex h-5 items-center gap-0.5 rounded bg-amber-soft px-1.5 text-[10.5px] font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"
                                   >
                                     <RefreshCw className="h-2.5 w-2.5" />
-                                    接管
+                                    {t('panels.accounts.adopt')}
                                   </button>
                                 ) : (
                                   <button
                                     type="button"
-                                    title="打开终端"
+                                    title={t('panels.accounts.openTerminal')}
                                     onClick={() => onOpenTerminal(acct.id, session.name)}
                                     className="flex h-5 w-5 items-center justify-center rounded bg-canvas text-teal-accent transition-colors hover:bg-hover"
                                   >
@@ -448,10 +450,10 @@ export function AccountsPanel({
                                   disabled={session.remoteOnly}
                                   title={
                                     session.remoteOnly
-                                      ? '该会话由外部创建，无法直接挂载'
+                                      ? t('panels.accounts.mountDisabledTitle')
                                       : session.driveMounted
-                                        ? '重新挂载 Google Drive'
-                                        : '挂载 Google Drive'
+                                        ? t('panels.accounts.remountDrive')
+                                        : t('panels.accounts.mountDrive')
                                   }
                                   onClick={() => startDriveMount(acct.id, session.name)}
                                   className="flex h-5 w-5 items-center justify-center rounded bg-canvas text-amber-accent transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
@@ -469,7 +471,7 @@ export function AccountsPanel({
                                       acct.browserProfileDirectory,
                                     )
                                   }
-                                  title="打开对应网页版 Colab"
+                                  title={t('panels.accounts.openWeb')}
                                   className="flex h-5 w-5 items-center justify-center rounded bg-canvas text-text-secondary transition-colors hover:bg-hover hover:text-text-primary"
                                 >
                                   <ExternalLink className="h-3 w-3" />
@@ -477,7 +479,7 @@ export function AccountsPanel({
                                 <button
                                   type="button"
                                   onClick={() => restartKernel(acct.id, session.name)}
-                                  title="重启内核"
+                                  title={t('panels.accounts.restartKernel')}
                                   className="flex h-5 w-5 items-center justify-center rounded bg-canvas text-text-secondary transition-colors hover:bg-hover hover:text-amber-accent"
                                 >
                                   <RotateCcw className="h-3 w-3" />
@@ -485,7 +487,7 @@ export function AccountsPanel({
                                 <button
                                   type="button"
                                   onClick={() => stopSession(acct.id, session.name)}
-                                  title="停止会话"
+                                  title={t('panels.accounts.stopSession')}
                                   className="flex h-5 w-5 items-center justify-center rounded bg-canvas text-text-secondary transition-colors hover:bg-danger-soft hover:text-danger"
                                 >
                                   <Square className="h-2.5 w-2.5" />

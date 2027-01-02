@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { ArrowRight, Copy, ExternalLink, Plus, Radio, Square } from 'lucide-react';
 import { Select } from '../components/Select';
 import { useDemo } from '../demo/mockStore';
+import { useT } from '../i18n';
 import { getPlatformBridge } from '../platform/bridge';
 
 export function PortsPanel() {
+  const t = useT();
   const { forwards, detectedPorts, activeSessionName, forwardPort, unforwardPort, togglePortBind, pushToast } = useDemo();
   const [remoteInput, setRemoteInput] = useState('');
   const [localInput, setLocalInput] = useState('');
@@ -14,7 +16,7 @@ export function PortsPanel() {
     e.preventDefault();
     const remotePort = Number(remoteInput);
     if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
-      pushToast({ title: '请输入有效的端口号 (1–65535)', tone: 'error' });
+      pushToast({ title: t('panels.ports.invalidPort'), tone: 'error' });
       return;
     }
     const localPort = localInput.trim() ? Number(localInput) : undefined;
@@ -42,8 +44,8 @@ export function PortsPanel() {
           max={65535}
           value={remoteInput}
           onChange={(e) => setRemoteInput(e.target.value)}
-          placeholder="远端端口"
-          aria-label="远端端口"
+          placeholder={t('panels.ports.remotePort')}
+          aria-label={t('panels.ports.remotePort')}
           className="h-7 min-w-[82px] flex-1 max-w-[116px] rounded-md bg-canvas px-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:bg-raised focus:outline-none"
         />
         <input
@@ -52,8 +54,8 @@ export function PortsPanel() {
           max={65535}
           value={localInput}
           onChange={(e) => setLocalInput(e.target.value)}
-          placeholder="本地端口"
-          aria-label="本地端口"
+          placeholder={t('panels.ports.localPort')}
+          aria-label={t('panels.ports.localPort')}
           className="h-7 min-w-[82px] flex-1 max-w-[116px] rounded-md bg-canvas px-2 font-mono text-xs text-text-primary placeholder:text-text-muted focus:bg-raised focus:outline-none"
         />
         <Select
@@ -65,14 +67,14 @@ export function PortsPanel() {
           ]}
           compact
           className="inline-block"
-          ariaLabel="绑定地址"
+          ariaLabel={t('panels.ports.bindAddress')}
         />
         <button
           type="submit"
           className="inline-flex h-7 items-center gap-1 rounded-md bg-amber-soft px-2.5 text-xs font-medium text-amber-accent transition-colors hover:bg-amber-accent/25"
         >
           <Plus className="h-3.5 w-3.5" />
-          转发端口
+          {t('panels.ports.forward')}
         </button>
       </form>
 
@@ -80,12 +82,12 @@ export function PortsPanel() {
         {/* Active forwards */}
         <div>
           <div className="mb-1.5 flex items-center justify-between text-xs text-text-secondary">
-            <span>已转发端口 ({forwards.length})</span>
-            <span className="text-[11px] text-text-muted">复用单 SSH 连接动态透传</span>
+            <span>{t('panels.ports.forwardedCount', { count: forwards.length })}</span>
+            <span className="text-[11px] text-text-muted">{t('panels.ports.desc')}</span>
           </div>
           {forwards.length === 0 ? (
             <div className="rounded-md bg-raised/50 px-3 py-4 text-center text-xs text-text-muted">
-              暂无活动转发，可点击下方自动发现的端口一键转发
+              {t('panels.ports.empty')}
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -113,7 +115,7 @@ export function PortsPanel() {
                       <button
                         type="button"
                         onClick={() => togglePortBind(rule.id)}
-                        title="切换绑定地址 127.0.0.1 / 0.0.0.0"
+                        title={t('panels.ports.toggleBindTitle')}
                         className="rounded bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-text-secondary hover:bg-hover hover:text-text-primary"
                       >
                         {rule.bindAddress}
@@ -122,9 +124,9 @@ export function PortsPanel() {
                         type="button"
                         onClick={() => {
                           navigator.clipboard?.writeText(url).catch(() => {});
-                          pushToast({ title: '已复制本地地址', detail: url, tone: 'info' });
+                          pushToast({ title: t('panels.ports.copiedLocal'), detail: url, tone: 'info' });
                         }}
-                        title="复制地址"
+                        title={t('panels.ports.copyAddress')}
                         className="flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-text-primary"
                       >
                         <Copy className="h-3 w-3" />
@@ -132,7 +134,7 @@ export function PortsPanel() {
                       <button
                         type="button"
                         onClick={() => getPlatformBridge().openExternalUrl(url)}
-                        title="在浏览器中打开"
+                        title={t('panels.ports.openInBrowser')}
                         className="flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-hover hover:text-teal-accent"
                       >
                         <ExternalLink className="h-3 w-3" />
@@ -140,7 +142,7 @@ export function PortsPanel() {
                       <button
                         type="button"
                         onClick={() => unforwardPort(rule.id)}
-                        title="停止转发"
+                        title={t('panels.ports.stopForward')}
                         className="flex h-6 w-6 items-center justify-center rounded text-text-secondary hover:bg-danger-soft hover:text-danger"
                       >
                         <Square className="h-3 w-3" />
@@ -157,12 +159,12 @@ export function PortsPanel() {
         <div>
           <div className="mb-1.5 flex items-center gap-1.5 text-xs text-text-secondary">
             <Radio className="h-3.5 w-3.5 text-amber-accent" />
-            <span>自动发现的远端监听端口 ({activeSessionName})</span>
+            <span>{t('panels.ports.detectedTitle', { session: activeSessionName })}</span>
           </div>
           <div className="space-y-1">
             {detectedPorts.length === 0 ? (
               <p className="text-[11px] text-text-muted">
-                当前会话未检测到用户监听端口
+                {t('panels.ports.noDetected')}
               </p>
             ) : (
               detectedPorts.map((dp) => {
@@ -178,7 +180,7 @@ export function PortsPanel() {
                     </div>
                     {active ? (
                       <span className="rounded bg-teal-soft px-2 py-0.5 text-[10.5px] font-medium text-teal-accent">
-                        已转发
+                        {t('panels.ports.forwarded')}
                       </span>
                     ) : (
                       <button
@@ -186,7 +188,7 @@ export function PortsPanel() {
                         onClick={() => void forwardPort(dp.port, undefined, '127.0.0.1', dp.process)}
                         className="rounded bg-raised px-2 py-0.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-hover hover:text-amber-accent"
                       >
-                        一键转发
+                        {t('panels.ports.forwardOneClick')}
                       </button>
                     )}
                   </div>

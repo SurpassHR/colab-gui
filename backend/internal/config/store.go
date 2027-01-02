@@ -37,6 +37,7 @@ type Settings struct {
 	TerminalFallbackFont       string  `json:"terminalFallbackFont"`
 	TerminalFontSize           float64 `json:"terminalFontSize"`
 	ShowWelcomePage            bool    `json:"showWelcomePage"`
+	Language                   string  `json:"language"`
 }
 
 func DefaultSettings() Settings {
@@ -56,6 +57,7 @@ func DefaultSettings() Settings {
 		TerminalFallbackFont:       "PingFang SC",
 		TerminalFontSize:           12.5,
 		ShowWelcomePage:            true,
+		Language:                   "system",
 	}
 }
 
@@ -80,6 +82,14 @@ func normalizeTerminalSettings(cfg *Settings) {
 	cfg.TerminalFallbackFont = fallbackFont
 	if cfg.TerminalFontSize < 8 || cfg.TerminalFontSize > 40 {
 		cfg.TerminalFontSize = 12.5
+	}
+}
+
+func normalizeLanguage(cfg *Settings) {
+	switch cfg.Language {
+	case "system", "zh-CN", "en-US":
+	default:
+		cfg.Language = "system"
 	}
 }
 
@@ -246,6 +256,7 @@ func (s *Store) LoadSettings() (Settings, error) {
 		cfg.SessionStartupTimeoutSec = 300
 	}
 	normalizeTerminalSettings(&cfg)
+	normalizeLanguage(&cfg)
 	return cfg, nil
 }
 
@@ -265,6 +276,7 @@ func (s *Store) SaveSettings(cfg Settings) error {
 		cfg.SessionStartupTimeoutSec = 300
 	}
 	normalizeTerminalSettings(&cfg)
+	normalizeLanguage(&cfg)
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

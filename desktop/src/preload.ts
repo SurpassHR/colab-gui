@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('colabDesktop', {
     sessionName: string;
     entry: { name: string; path: string; type?: string; size?: number; modifiedAt?: string };
   }) => ipcRenderer.invoke('colab:open-file-window', opts),
+  openTemplateWindow: (opts: { templateId: string; name?: string }) =>
+    ipcRenderer.invoke('colab:open-template-window', opts),
   notifySettingsUpdated: (nextSettings: unknown) =>
     ipcRenderer.invoke('colab:settings-updated', nextSettings),
   onSettingsUpdated: (callback: (nextSettings: unknown) => void) => {

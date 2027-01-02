@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
+import { useT } from '../i18n';
 
 export interface SelectOption {
   value: string;
@@ -21,12 +22,13 @@ export function Select({
   value,
   options,
   onChange,
-  placeholder = '请选择',
+  placeholder,
   filterable = false,
   compact = false,
   className = 'w-full',
   ariaLabel,
 }: SelectProps) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -126,7 +128,7 @@ export function Select({
         className={`flex w-full items-center justify-between gap-2 rounded-md bg-canvas font-mono ${heightClass} text-left text-text-primary transition-colors hover:bg-raised focus:bg-raised focus:outline-none`}
       >
         <span className={`truncate ${selected ? '' : 'text-text-muted'}`}>
-          {selected ? selected.label : placeholder}
+          {selected ? selected.label : placeholder ?? t('panels.select.placeholder')}
         </span>
         <ChevronDown
           className={`shrink-0 text-text-muted transition-transform ${compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} ${
@@ -146,7 +148,7 @@ export function Select({
                 setFilter(e.target.value);
                 setActiveIndex(0);
               }}
-              placeholder="筛选…"
+              placeholder={t('panels.select.filterPlaceholder')}
               className="mb-2 h-8 w-full rounded bg-canvas px-2.5 text-xs text-text-primary placeholder:text-text-muted focus:outline-none"
             />
           )}
@@ -175,7 +177,7 @@ export function Select({
               );
             })}
             {visibleOptions.length === 0 && (
-              <div className="px-2 py-1.5 text-xs text-text-muted">没有匹配项</div>
+              <div className="px-2 py-1.5 text-xs text-text-muted">{t('panels.select.noMatches')}</div>
             )}
           </div>
         </div>

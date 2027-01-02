@@ -5,6 +5,7 @@ import { isSessionLimitError } from '../api/errors';
 import { ModalDialog } from '../components/ModalDialog';
 import { Select } from '../components/Select';
 import { useDemo } from '../demo/mockStore';
+import { useT, type Translate } from '../i18n';
 
 export interface NewSessionModalProps {
   open: boolean;
@@ -28,12 +29,18 @@ const ACCELERATORS: Array<{ id: Accelerator; label: string; rate: string }> = [
   { id: 'V6E1', label: 'TPU v6e-1', rate: '6.80 CU/hr' },
 ];
 
-const CATEGORY_LABELS: Record<NonNullable<AppTemplate['category']>, string> = {
-  inference: '推理',
-  training: '训练',
-  dev: '开发',
-  other: '其他',
-};
+function categoryLabel(category: NonNullable<AppTemplate['category']>, t: Translate): string {
+  switch (category) {
+    case 'inference':
+      return t('modals.newSession.categoryInference');
+    case 'training':
+      return t('modals.newSession.categoryTraining');
+    case 'dev':
+      return t('modals.newSession.categoryDev');
+    default:
+      return t('modals.newSession.categoryOther');
+  }
+}
 
 function buildInitialParamValues(params?: TemplateParam[]): ParamValues {
   const initial: ParamValues = {};
@@ -61,10 +68,10 @@ function suggestSessionName(prefix: string | undefined, existingNames: Set<strin
   return `${cleanPrefix}-${Date.now().toString().slice(-4)}`;
 }
 
-function formatPortSummary(template: AppTemplate): string | null {
+function formatPortSummary(template: AppTemplate, t: Translate): string | null {
   if (!template.ports || template.ports.length === 0) return null;
   const ports = template.ports.map((p) => p.remotePort).join(', ');
-  return `端口 ${ports}`;
+  return t('modals.newSession.portsSummary', { ports });
 }
 
 function formatError(err: unknown): string {
@@ -79,6 +86,7 @@ export function NewSessionModal({
   onClose,
   onDeploymentStarted,
 }: NewSessionModalProps) {
+  const t = useT();
   const { accounts, templates, createSession, deployTemplate, apiClient, stopSession, reloadLiveState } = useDemo();
   const fieldIdPrefix = useId();
   const [mode, setMode] = useState<CreationMode>('blank');
@@ -257,7 +265,7 @@ export function NewSessionModal({
 
     if (mode === 'template') {
       if (!selectedTemplate) {
-        setError('请选择一个应用模板。');
+        setError(t('modals.newSession.selectTemplateError'));
         return;
       }
 
@@ -273,14 +281,14 @@ export function NewSessionModal({
           const trimmed = strVal.trim();
           if (!trimmed) {
             if (param.required) {
-              setError(`请填写必填参数：${param.label || param.key}`);
+              setError(t('modals.newSession.requiredParam', { label: param.label || param.key }));
               return;
             }
             continue;
           }
           const num = Number(trimmed);
           if (!Number.isFinite(num)) {
-            setError(`参数 ${param.label || param.key} 必须是有效数字`);
+            setError(t('modals.newSession.invalidNumber', { label: param.label || param.key }));
             return;
           }
           deployParams[param.key] = num;
@@ -289,7 +297,7 @@ export function NewSessionModal({
         if (param.type === 'secret') {
           if (!strVal.trim()) {
             if (param.required) {
-              setError(`请填写必填参数：${param.label || param.key}`);
+              setError(t('modals.newSession.requiredParam', { label: param.label || param.key }));
               return;
             }
             continue;
@@ -298,7 +306,7 @@ export function NewSessionModal({
           continue;
         }
         if (!strVal.trim() && param.required) {
-          setError(`请填写必填参数：${param.label || param.key}`);
+          setError(t('modals.newSession.requiredParam', { label: param.label || param.key }));
           return;
         }
         deployParams[param.key] = strVal;
@@ -317,7 +325,7 @@ export function NewSessionModal({
           createdSession && createdSession.accountId === accountId ? createdSession : null;
 
         if (!activeSession) {
-          setSubmitLabel('正在申请会话…');
+          setSubmitLabel(t('modals.newSession.requestingSession'));
           let session: Awaited<ReturnType<typeof createSession>>;
           try {
             session = await createSession(accountId, name, accelerator, highMem);
@@ -332,14 +340,14 @@ export function NewSessionModal({
           }
           if (isStale()) return;
           if (!session) {
-            setError('申请会话失败，请检查账号状态或稍后重试。');
+            setError(t('modals.newSession.requestFailed'));
             return;
           }
           activeSession = { accountId, name: session.name };
           setCreatedSession(activeSession);
         }
 
-        setSubmitLabel('正在启动部署…');
+        setSubmitLabel(t('modals.newSession.startingDeploy'));
         let deployment: Awaited<ReturnType<typeof deployTemplate>>;
         try {
           deployment = await deployTemplate(activeSession.accountId, activeSession.name, {
@@ -348,13 +356,18 @@ export function NewSessionModal({
           });
         } catch (err) {
           if (!isStale()) {
-            setError(`会话 ${activeSession.name} 已创建，但启动模板部署失败：${formatError(err)}`);
+            setError(
+              t('modals.newSession.deployFailedWithReason', {
+                name: activeSession.name,
+                error: formatError(err),
+              }),
+            );
           }
           return;
         }
         if (isStale()) return;
         if (!deployment) {
-          setError(`会话 ${activeSession.name} 已创建，但启动模板部署失败。`);
+          setError(t('modals.newSession.deployFailed', { name: activeSession.name }));
           return;
         }
         setCreatedSession(null);
@@ -373,7 +386,7 @@ export function NewSessionModal({
     setLimitPrompt(null);
     setLimitError(null);
     setSubmitting(true);
-    setSubmitLabel('正在申请会话…');
+    setSubmitLabel(t('modals.newSession.requestingSession'));
     const attemptId = submitAttemptRef.current + 1;
     submitAttemptRef.current = attemptId;
     const isStale = () => submitAttemptRef.current !== attemptId;
@@ -381,7 +394,7 @@ export function NewSessionModal({
       const session = await createSession(accountId, name, accelerator, highMem);
       if (isStale()) return;
       if (!session) {
-        setError('申请会话失败，请检查账号状态或稍后重试。');
+        setError(t('modals.newSession.requestFailed'));
         return;
       }
       onClose();
@@ -403,7 +416,7 @@ export function NewSessionModal({
   const confirmCloseAndRetry = async () => {
     if (!limitPrompt || limitBusy) return;
     if (limitPrompt.selectedNames.length === 0) {
-      setLimitError('请选择至少一个要关闭的已有会话。');
+      setLimitError(t('modals.newSession.selectAtLeastOne'));
       return;
     }
     const targetAccountId = limitPrompt.accountId;
@@ -431,7 +444,7 @@ export function NewSessionModal({
       failures.push(formatError(err));
     }
     if (failures.length > 0) {
-      setLimitError(`关闭会话失败：${failures.join('；')}`);
+      setLimitError(t('modals.newSession.closeFailed', { failures: failures.join('；') }));
       setLimitBusy(false);
       return;
     }
@@ -467,15 +480,15 @@ export function NewSessionModal({
   return (
     <ModalDialog
       open={open}
-      title="申请新的 Colab 会话"
-      subtitle="调用 colab --auth=adc --config <account>/sessions.json new。"
+      title={t('modals.newSession.title')}
+      subtitle={t('modals.newSession.subtitle')}
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div
           className="grid grid-cols-2 gap-1 rounded-md bg-canvas p-1"
           role="group"
-          aria-label="创建方式"
+          aria-label={t('modals.newSession.creationMode')}
         >
           <button
             type="button"
@@ -487,7 +500,7 @@ export function NewSessionModal({
                 : 'text-text-secondary hover:bg-hover hover:text-text-primary'
             }`}
           >
-            空白创建
+            {t('modals.newSession.modeBlank')}
           </button>
           <button
             type="button"
@@ -499,23 +512,26 @@ export function NewSessionModal({
                 : 'text-text-secondary hover:bg-hover hover:text-text-primary'
             }`}
           >
-            模板创建
+            {t('modals.newSession.modeTemplate')}
           </button>
         </div>
 
         {mode === 'template' && (
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-text-secondary">应用模板</label>
+            <label className="block text-xs font-medium text-text-secondary">{t('modals.newSession.appTemplate')}</label>
             {templates.length === 0 ? (
               <div className="rounded-md bg-canvas px-3 py-3 text-xs text-text-muted">
-                暂无可用模板，请先通过 MCP 创建模板或刷新模板列表。
+                {t('modals.newSession.noTemplates')}
               </div>
             ) : (
               <div className="grid max-h-44 grid-cols-1 gap-2 overflow-y-auto pr-0.5">
                 {templates.map((tpl) => {
                   const selected = tpl.id === selectedTemplate?.id;
-                  const categoryLabel = CATEGORY_LABELS[tpl.category ?? 'other'] ?? CATEGORY_LABELS.other;
-                  const portSummary = formatPortSummary(tpl);
+                  const categoryLabelText = categoryLabel(
+                    tpl.category ?? 'other',
+                    t,
+                  );
+                  const portSummary = formatPortSummary(tpl, t);
                   return (
                     <button
                       key={tpl.id}
@@ -532,7 +548,7 @@ export function NewSessionModal({
                         <span className="text-xs font-semibold text-text-primary">{tpl.name}</span>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
                           <span className="rounded bg-raised px-1.5 py-0.5 text-text-secondary">
-                            {categoryLabel}
+                            {categoryLabelText}
                           </span>
                           {tpl.runtime?.accelerator && (
                             <span className="rounded bg-raised px-1.5 py-0.5 font-mono text-text-secondary">
@@ -542,7 +558,7 @@ export function NewSessionModal({
                           {tpl.runtime?.requireDrive && (
                             <span className="inline-flex items-center gap-1 rounded bg-raised px-1.5 py-0.5 text-amber-accent">
                               <HardDrive className="h-2.5 w-2.5" />
-                              需要 Drive
+                              {t('modals.newSession.requireDrive')}
                             </span>
                           )}
                           {portSummary && (
@@ -567,7 +583,7 @@ export function NewSessionModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-text-secondary">所属 Google 账号</label>
+            <label className="block text-xs font-medium text-text-secondary">{t('modals.newSession.googleAccount')}</label>
             <Select
               value={accountId}
               onChange={(nextAccountId) => {
@@ -581,11 +597,11 @@ export function NewSessionModal({
                 label: `${a.email}${a.usage.tierLabel ? ` · ${a.usage.tierLabel}` : ''} (${a.usage.paidComputeUnitsBalance.toFixed(1)} CU)`,
               }))}
               filterable
-              placeholder="选择 Google 账号"
+              placeholder={t('modals.newSession.selectAccount')}
             />
           </div>
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-text-secondary">会话名称</label>
+            <label className="block text-xs font-medium text-text-secondary">{t('modals.newSession.sessionName')}</label>
             <input
               type="text"
               value={name}
@@ -594,7 +610,7 @@ export function NewSessionModal({
                 setNameDirty(true);
                 setCreatedSession(null);
               }}
-              placeholder="例如：my-session"
+              placeholder={t('modals.newSession.sessionNamePlaceholder')}
               className="h-9 w-full rounded-md bg-canvas px-3 font-mono text-xs text-text-primary focus:bg-raised focus:outline-none"
             />
           </div>
@@ -602,12 +618,14 @@ export function NewSessionModal({
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <label className="block text-xs font-medium text-text-secondary">加速器规格</label>
+            <label className="block text-xs font-medium text-text-secondary">{t('modals.newSession.accelerator')}</label>
             {selectedAccount?.usage.tierLabel && (
               <span className="text-[11px] text-text-muted">
-                当前账户：{selectedAccount.usage.tierLabel}
+                {t('modals.newSession.currentAccount', { tier: selectedAccount.usage.tierLabel })}
                 {selectedAccount.usage.eligibleGpus?.length
-                  ? `（可用 ${selectedAccount.usage.eligibleGpus.join(' / ')}）`
+                  ? t('modals.newSession.eligibleGpus', {
+                      gpus: selectedAccount.usage.eligibleGpus.join(' / '),
+                    })
                   : ''}
               </span>
             )}
@@ -625,7 +643,10 @@ export function NewSessionModal({
                   title={
                     eligible
                       ? `${item.label} · ${item.rate}`
-                      : `当前账户档位（${selectedAccount?.usage.tierLabel ?? '受限'}）不可申请 ${item.label}`
+                      : t('modals.newSession.acceleratorUnavailable', {
+                          tier: selectedAccount?.usage.tierLabel ?? t('modals.newSession.tierRestricted'),
+                          label: item.label,
+                        })
                   }
                   onClick={() => {
                     if (!eligible) return;
@@ -642,7 +663,7 @@ export function NewSessionModal({
                 >
                   <div className="font-mono text-xs font-semibold">{item.label}</div>
                   <div className="mt-0.5 text-[10.5px] tabular-nums text-text-muted">
-                    {eligible ? item.rate : '当前档位不可用'}
+                    {eligible ? item.rate : t('modals.newSession.unavailableForTier')}
                   </div>
                 </button>
               );
@@ -652,8 +673,8 @@ export function NewSessionModal({
 
         <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
           <div>
-            <div className="font-medium text-text-primary">请求 High-RAM 高内存规格</div>
-            <div className="text-[11px] text-text-muted">需要 Colab Pro / Pro+ 权益（L4 / TPU 忽略此项）</div>
+            <div className="font-medium text-text-primary">{t('modals.newSession.highMemTitle')}</div>
+            <div className="text-[11px] text-text-muted">{t('modals.newSession.highMemDesc')}</div>
           </div>
           <input
             type="checkbox"
@@ -668,7 +689,7 @@ export function NewSessionModal({
 
         {mode === 'template' && selectedTemplate?.params && selectedTemplate.params.length > 0 && (
           <div className="space-y-2.5 rounded-md bg-canvas/50 p-3">
-            <div className="text-xs font-medium text-text-secondary">模板参数</div>
+            <div className="text-xs font-medium text-text-secondary">{t('modals.newSession.templateParams')}</div>
             {selectedTemplate.params.map((param) => {
               const inputId = `${fieldIdPrefix}-${param.key}`;
               const labelText = param.label || param.key;
@@ -725,16 +746,17 @@ export function NewSessionModal({
         {limitPrompt && (
           <div
             role="alertdialog"
-            aria-label="会话已满"
+            aria-label={t('modals.newSession.sessionFullAria')}
             className="space-y-3 rounded-md border border-amber-accent/40 bg-amber-soft px-3 py-3 text-xs"
           >
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-accent" />
               <div className="min-w-0">
-                <div className="font-semibold text-text-primary">当前账号会话已满</div>
+                <div className="font-semibold text-text-primary">{t('modals.newSession.sessionFullTitle')}</div>
                 <div className="mt-0.5 leading-relaxed text-text-secondary">
-                  选择要关闭的已有会话，关闭后会自动继续创建新会话
-                  {name.trim() ? `「${name.trim()}」` : ''}。
+                  {name.trim()
+                    ? t('modals.newSession.sessionFullBodyNamed', { name: name.trim() })
+                    : t('modals.newSession.sessionFullBody')}
                 </div>
               </div>
             </div>
@@ -761,7 +783,7 @@ export function NewSessionModal({
                           {session.accelerator}
                         </span>
                         {session.remoteOnly && (
-                          <span className="rounded bg-raised px-1.5 py-0.5">远端</span>
+                          <span className="rounded bg-raised px-1.5 py-0.5">{t('modals.newSession.remoteOnly')}</span>
                         )}
                       </span>
                     </label>
@@ -770,7 +792,7 @@ export function NewSessionModal({
               </div>
             ) : (
               <div className="rounded-md bg-canvas/70 px-2.5 py-2 text-text-muted">
-                未找到该账号下的运行中会话。可刷新列表后重试，或取消后手动检查会话状态。
+                {t('modals.newSession.noRunningSessions')}
               </div>
             )}
             {limitError && (
@@ -786,7 +808,7 @@ export function NewSessionModal({
                   onClick={() => void reloadLiveState()}
                   className="h-7 rounded-md px-2.5 text-[11px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
                 >
-                  刷新列表
+                  {t('modals.newSession.refreshList')}
                 </button>
               )}
               <button
@@ -798,7 +820,7 @@ export function NewSessionModal({
                 }}
                 className="h-7 rounded-md px-2.5 text-[11px] text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
               >
-                取消
+                {t('modals.newSession.cancel')}
               </button>
               <button
                 type="button"
@@ -811,8 +833,11 @@ export function NewSessionModal({
                 ) : (
                   <Power className="h-3 w-3" />
                 )}
-                关闭选中并继续
-                {limitPrompt.selectedNames.length > 0 ? ` (${limitPrompt.selectedNames.length})` : ''}
+                {limitPrompt.selectedNames.length > 0
+                  ? t('modals.newSession.closeSelectedAndContinueCount', {
+                      count: limitPrompt.selectedNames.length,
+                    })
+                  : t('modals.newSession.closeSelectedAndContinue')}
               </button>
             </div>
           </div>
@@ -835,7 +860,7 @@ export function NewSessionModal({
             onClick={onClose}
             className="h-8 rounded-md px-3 text-xs text-text-secondary transition-colors hover:bg-hover hover:text-text-primary disabled:opacity-50"
           >
-            取消
+            {t('modals.newSession.cancel')}
           </button>
           <button
             type="submit"
@@ -845,17 +870,17 @@ export function NewSessionModal({
             {submitting ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {submitLabel || '正在申请会话…'}
+                {submitLabel || t('modals.newSession.requestingSession')}
               </>
             ) : mode === 'template' ? (
               <>
                 <Rocket className="h-3.5 w-3.5" />
-                申请并部署
+                {t('modals.newSession.createAndDeploy')}
               </>
             ) : (
               <>
                 <Cpu className="h-3.5 w-3.5" />
-                申请会话
+                {t('modals.newSession.createSession')}
               </>
             )}
           </button>
