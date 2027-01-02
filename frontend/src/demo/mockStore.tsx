@@ -534,6 +534,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   terminalShell: 'zsh',
   terminalAutoInstallZsh: true,
   terminalAutoInstallOhMyZsh: true,
+  terminalZshSyntaxHighlighting: true,
+  terminalZshAutosuggestions: true,
+  terminalZshRobbyrussellTheme: true,
   terminalLocale: 'C.UTF-8',
   terminalFont: 'JetBrains Mono',
   terminalFallbackFont: 'PingFang SC',
@@ -603,6 +606,13 @@ const DEMO_TELEMETRY: TelemetrySnapshot = {
   },
 };
 
+export interface TerminalFocusRequest {
+  terminalId: string;
+  accountId: string;
+  sessionName: string;
+  seq: number;
+}
+
 interface DemoContextValue {
   isLiveMode: boolean;
   isDesktopMode: boolean;
@@ -616,6 +626,7 @@ interface DemoContextValue {
   activeAccount: Account | undefined;
   activeSession: SessionInfo | undefined;
   terminals: TerminalInfo[];
+  terminalFocus: TerminalFocusRequest | null;
   forwards: ForwardRule[];
   detectedPorts: DetectedPort[];
   fileTree: FileEntry[];
@@ -656,6 +667,7 @@ interface DemoContextValue {
   closeDriveMountModal: () => void;
   createTerminal: (accountId: string, sessionName: string) => Promise<TerminalInfo | null>;
   terminateTerminal: (terminalId: string) => void;
+  terminateSessionTerminals: (accountId: string, sessionName: string) => void;
   simulateTerminalReconnect: (terminalId: string) => void;
   forwardPort: (remotePort: number, localPort?: number, bindAddress?: '127.0.0.1' | '0.0.0.0', label?: string) => Promise<boolean>;
   unforwardPort: (forwardId: string) => void;
@@ -711,6 +723,9 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
   const [terminals, setTerminals] = useState<TerminalInfo[]>(
     isDesktopInitial ? [] : INITIAL_TERMINALS,
   );
+  const terminalsRef = useRef<TerminalInfo[]>(terminals);
+  terminalsRef.current = terminals;
+  const [terminalFocus, setTerminalFocus] = useState<TerminalFocusRequest | null>(null);
   const [forwards, setForwards] = useState<ForwardRule[]>(
     isDesktopInitial ? (cached?.forwards ?? []) : INITIAL_FORWARDS,
   );
@@ -1197,6 +1212,17 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
             : prev,
         );
         pushToast({ title: 'Drive 挂载失败', detail: payload.error, tone: 'error' });
+      } else if (type === 'terminal_created') {
+        const term = data as unknown as TerminalInfo;
+        if (term?.id && term.accountId && term.sessionName) {
+          setTerminals((prev) => [...prev.filter((t) => t.id !== term.id), term]);
+          setTerminalFocus((prev) => ({
+            terminalId: term.id,
+            accountId: term.accountId,
+            sessionName: term.sessionName,
+            seq: (prev?.seq ?? 0) + 1,
+          }));
+        }
       } else if (type === 'ports_updated' && Array.isArray((data as { detected?: DetectedPort[] }).detected)) {
         const key = sessionKey(payload.accountId, payload.sessionName);
         setDetectedBySession((prev) => ({
@@ -2193,6 +2219,27 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     [pushToast],
   );
 
+  const terminateSessionTerminals = useCallback(
+    (accountId: string, sessionName: string) => {
+      const targets = terminalsRef.current.filter(
+        (t) => t.accountId === accountId && t.sessionName === sessionName,
+      );
+      if (targets.length === 0) return;
+      const client = apiClientRef.current;
+      if (client) {
+        for (const term of targets) {
+          void client
+            .terminateTerminal(term.id)
+            .catch((err) => pushToast({ title: '终止终端失败', detail: String(err), tone: 'error' }));
+        }
+      }
+      setTerminals((prev) =>
+        prev.filter((t) => !(t.accountId === accountId && t.sessionName === sessionName)),
+      );
+    },
+    [pushToast],
+  );
+
   const simulateTerminalReconnect = useCallback(
     (terminalId: string) => {
       const client = apiClientRef.current;
@@ -2573,6 +2620,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     activeAccount,
     activeSession,
     terminals,
+    terminalFocus,
     forwards,
     detectedPorts: detectedBySession[currentKey] ?? [],
     fileTree: filesBySession[currentKey] ?? [],
@@ -2604,6 +2652,7 @@ export function DemoProvider({ children }: { children: React.ReactNode }) {
     closeDriveMountModal,
     createTerminal,
     terminateTerminal,
+    terminateSessionTerminals,
     simulateTerminalReconnect,
     forwardPort,
     unforwardPort,

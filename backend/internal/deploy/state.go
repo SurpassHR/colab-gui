@@ -12,8 +12,13 @@ import (
 	"github.com/xmsthc/colab-gui/backend/internal/terminal"
 )
 
+type persistedDeployment struct {
+	Deployment
+	Logs string `json:"logs,omitempty"`
+}
+
 type persistedDeployState struct {
-	Deployments []Deployment `json:"deployments"`
+	Deployments []persistedDeployment `json:"deployments"`
 }
 
 func (m *Manager) SetStateFile(path string) {
@@ -37,12 +42,13 @@ func (m *Manager) persist() {
 		return
 	}
 
-	list := make([]Deployment, 0, len(deps))
+	list := make([]persistedDeployment, 0, len(deps))
 	for _, d := range deps {
 		d.mu.Lock()
 		snap := d.snapshotLocked()
+		logs := d.logs.Bytes()
 		d.mu.Unlock()
-		list = append(list, snap)
+		list = append(list, persistedDeployment{Deployment: snap, Logs: string(logs)})
 	}
 	sort.Slice(list, func(i, j int) bool {
 		return list[i].UpdatedAt < list[j].UpdatedAt
@@ -143,6 +149,9 @@ func (m *Manager) LoadState() {
 			done:                make(chan struct{}),
 		}
 		close(d.done)
+		if saved.Logs != "" {
+			d.logs.Write([]byte(saved.Logs))
+		}
 		d.appendLine("[deploy] restored deployment record after app restart; snapshot can still be updated while the session is active")
 		m.mu.Lock()
 		if _, exists := m.deployments[d.deployID]; !exists {

@@ -77,6 +77,8 @@ function Workbench() {
     applyExternalSettings,
     dismissToast,
     flushPersistedState,
+    terminalFocus,
+    terminateSessionTerminals,
   } = useDemo();
 
   const [initialShell] = useState<PersistedShellState>(() => loadShellState());
@@ -138,15 +140,27 @@ function Workbench() {
     [selectSession],
   );
 
-  const closeSessionTab = useCallback((key: string) => {
-    const next = openSessionTabsRef.current.filter((t) => t.key !== key);
-    setOpenSessionTabs(next);
-    const cur = activeTabRef.current;
-    if (cur.kind === 'session' && cur.key === key) {
-      if (next.length > 0) setActiveTab({ kind: 'session', ...next[next.length - 1] });
-      else setActiveTab({ kind: 'vaults' });
-    }
-  }, []);
+  useEffect(() => {
+    if (!terminalFocus) return;
+    openSessionTab(terminalFocus.accountId, terminalFocus.sessionName);
+  }, [openSessionTab, terminalFocus]);
+
+  const closeSessionTab = useCallback(
+    (key: string) => {
+      const closing = openSessionTabsRef.current.find((t) => t.key === key);
+      const next = openSessionTabsRef.current.filter((t) => t.key !== key);
+      setOpenSessionTabs(next);
+      if (closing) {
+        terminateSessionTerminals(closing.accountId, closing.sessionName);
+      }
+      const cur = activeTabRef.current;
+      if (cur.kind === 'session' && cur.key === key) {
+        if (next.length > 0) setActiveTab({ kind: 'session', ...next[next.length - 1] });
+        else setActiveTab({ kind: 'vaults' });
+      }
+    },
+    [terminateSessionTerminals],
+  );
 
   const openDeployLogTab = useCallback((deploy: DeploymentInfo) => {
     const title = `部署 · ${deploy.templateName}`;

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -677,7 +678,7 @@ func (s *Server) buildMCPTools() []mcpTool {
 					return nil, fmt.Errorf("path must point to a file")
 				}
 				if dir != "" && dir != "/content" {
-					if _, err := s.execRemoteCommand(ctx, acc, name, "mkdir -p "+shellQuotePath(dir), "", 15*time.Second, 4096); err != nil {
+					if err := s.files.Mkdir(ctx, acc, name, dir); err != nil {
 						return nil, err
 					}
 				}
@@ -896,15 +897,18 @@ func (s *Server) buildMCPTools() []mcpTool {
 		},
 		{
 			Name:        "colab_update_settings",
-			Description: "Update allowlisted settings fields: proxyUrl, colabBinaryPath, defaultMountPath, autoForwardPorts, authBrowserMode, authMode, sessionStartupTimeoutSec.",
+			Description: "Update allowlisted settings fields: proxyUrl, colabBinaryPath, defaultMountPath, autoForwardPorts, authBrowserMode, authMode, sessionStartupTimeoutSec, terminalZshSyntaxHighlighting, terminalZshAutosuggestions, terminalZshRobbyrussellTheme.",
 			InputSchema: schemaObject(map[string]any{
-				"proxyUrl":                 propString("Proxy URL"),
-				"colabBinaryPath":          propString("Path to colab binary"),
-				"defaultMountPath":         propString("Default Drive mount path"),
-				"autoForwardPorts":         propBool("Auto-forward newly detected ports"),
-				"authBrowserMode":          propString("chrome or electron"),
-				"authMode":                 propString("adc or oauth2"),
-				"sessionStartupTimeoutSec": propInt("Session readiness timeout in seconds"),
+				"proxyUrl":                      propString("Proxy URL"),
+				"colabBinaryPath":               propString("Path to colab binary"),
+				"defaultMountPath":              propString("Default Drive mount path"),
+				"autoForwardPorts":              propBool("Auto-forward newly detected ports"),
+				"authBrowserMode":               propString("chrome or electron"),
+				"authMode":                      propString("adc or oauth2"),
+				"sessionStartupTimeoutSec":      propInt("Session readiness timeout in seconds"),
+				"terminalZshSyntaxHighlighting": propBool("Enable zsh-syntax-highlighting in remote zsh"),
+				"terminalZshAutosuggestions":    propBool("Enable zsh-autosuggestions in remote zsh"),
+				"terminalZshRobbyrussellTheme":  propBool("Use robbyrussell theme in remote zsh"),
 			}),
 			Handler: func(ctx context.Context, args map[string]any) (any, error) {
 				cfg, err := s.store.LoadSettings()
@@ -935,6 +939,15 @@ func (s *Server) buildMCPTools() []mcpTool {
 						return nil, err
 					}
 					cfg.SessionStartupTimeoutSec = n
+				}
+				if v, ok := args["terminalZshSyntaxHighlighting"].(bool); ok {
+					cfg.TerminalZshSyntaxHighlight = v
+				}
+				if v, ok := args["terminalZshAutosuggestions"].(bool); ok {
+					cfg.TerminalZshAutosuggestions = v
+				}
+				if v, ok := args["terminalZshRobbyrussellTheme"].(bool); ok {
+					cfg.TerminalZshRobbyrussell = v
 				}
 				if err := s.store.SaveSettings(cfg); err != nil {
 					return nil, err
@@ -1230,62 +1243,135 @@ type execResult struct {
 }
 
 func (s *Server) execRemoteCommand(ctx context.Context, accountID, sessionName, command, cwd string, timeout time.Duration, maxOutputBytes int) (any, error) {
-	client, err := s.sshBus.GetClient(ctx, accountID, sessionName)
+	info, token, err := s.terminals.CreateExec(ctx, accountID, sessionName, command, cwd, 200, 50)
 	if err != nil {
 		return nil, err
 	}
-	sess, err := client.NewSession()
-	if err != nil {
-		return nil, err
-	}
-	defer sess.Close()
-
-	full := "bash -lc " + shellQuotePath(command)
-	if strings.TrimSpace(cwd) != "" {
-		full = "cd " + shellQuotePath(cwd) + " && " + full
-	}
-	type rawResult struct {
-		out []byte
-		err error
-	}
-	done := make(chan rawResult, 1)
-	go func() {
-		out, err := sess.CombinedOutput(full)
-		done <- rawResult{out: out, err: err}
+	keepTerminal := false
+	defer func() {
+		if !keepTerminal {
+			_ = s.terminals.Terminate(info.ID)
+		}
 	}()
+	s.hub.Publish(Event{Type: "terminal_created", Data: info})
+
+	beginMarker := []byte("\x1b]777;__COLAB_MCP_BEGIN_" + token + "__\x07")
+	endPrefix := []byte("\x1b]777;__COLAB_MCP_END_" + token + "_")
+	const endSuffix = "__\x07"
 
 	res := execResult{}
-	var raw rawResult
-	select {
-	case raw = <-done:
-	case <-time.After(timeout):
-		res.TimedOut = true
-		_ = sess.Close()
-		raw = <-done
-	case <-ctx.Done():
-		_ = sess.Close()
-		raw = <-done
-		res.Output = "context canceled"
-		res.ExitCode = -1
-		return mcpExecPayload(res, maxOutputBytes), nil
+	lossDetected := false
+	beginSeen := false
+	var pending []byte
+	var win []byte
+	var out []byte
+
+	commit := func(p []byte) {
+		if len(p) == 0 {
+			return
+		}
+		remaining := maxOutputBytes - len(out)
+		if remaining <= 0 {
+			res.Truncated = true
+			return
+		}
+		if len(p) > remaining {
+			p = p[:remaining]
+			res.Truncated = true
+		}
+		out = append(out, p...)
 	}
 
-	cleaned := colab.SanitizeOutput(string(raw.out))
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+
+	keep := len(endPrefix) + 32
+	beginKeep := len(beginMarker) - 1
+	var offset uint64
+	done := false
+	for !done {
+		data, next, status, err := s.terminals.Read(info.ID, offset)
+		if err != nil {
+			return nil, err
+		}
+		if next > offset {
+			if uint64(len(data)) < next-offset {
+				lossDetected = true
+			}
+			offset = next
+			if !beginSeen {
+				pending = append(pending, data...)
+				if idx := bytes.Index(pending, beginMarker); idx >= 0 {
+					beginSeen = true
+					win = append(win, pending[idx+len(beginMarker):]...)
+					pending = nil
+				} else if len(pending) > beginKeep {
+					pending = append(pending[:0], pending[len(pending)-beginKeep:]...)
+				}
+			} else {
+				win = append(win, data...)
+			}
+		}
+
+		if beginSeen {
+			if idx := bytes.Index(win, endPrefix); idx >= 0 {
+				rest := win[idx+len(endPrefix):]
+				if endIdx := bytes.Index(rest, []byte(endSuffix)); endIdx >= 0 {
+					digits := rest[:endIdx]
+					if code, perr := strconv.Atoi(string(digits)); perr == nil {
+						commit(win[:idx])
+						res.ExitCode = code
+						done = true
+					}
+				}
+			}
+			if !done && len(win) > keep {
+				commit(win[:len(win)-keep])
+				win = append(win[:0], win[len(win)-keep:]...)
+			}
+		}
+
+		if done {
+			break
+		}
+		if status == "exited" {
+			if beginSeen {
+				commit(win)
+			}
+			res.ExitCode = -1
+			done = true
+			break
+		}
+
+		select {
+		case <-ctx.Done():
+			res.Output = "context canceled"
+			res.ExitCode = -1
+			return mcpExecPayload(res, maxOutputBytes), nil
+		case <-deadline.C:
+			res.TimedOut = true
+			res.ExitCode = -1
+			if beginSeen {
+				commit(win)
+			}
+			done = true
+		case <-ticker.C:
+		}
+	}
+
+	if lossDetected {
+		res.Truncated = true
+	}
+	keepTerminal = true
+	cleaned := strings.ReplaceAll(string(out), "\r\n", "\n")
+	cleaned = colab.SanitizeOutput(cleaned)
 	if len(cleaned) > maxOutputBytes {
 		cleaned = cleaned[:maxOutputBytes]
 		res.Truncated = true
 	}
 	res.Output = cleaned
-	if raw.err != nil {
-		var exitErr *ssh.ExitError
-		if ok := asExitError(raw.err, &exitErr); ok {
-			res.ExitCode = exitErr.ExitStatus()
-		} else if res.TimedOut {
-			res.ExitCode = -1
-		} else {
-			res.ExitCode = 1
-		}
-	}
 	return mcpExecPayload(res, maxOutputBytes), nil
 }
 

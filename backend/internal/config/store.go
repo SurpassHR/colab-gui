@@ -29,6 +29,9 @@ type Settings struct {
 	TerminalShell              string  `json:"terminalShell"`
 	TerminalAutoInstallZsh     bool    `json:"terminalAutoInstallZsh"`
 	TerminalAutoInstallOhMyZsh bool    `json:"terminalAutoInstallOhMyZsh"`
+	TerminalZshSyntaxHighlight bool    `json:"terminalZshSyntaxHighlighting"`
+	TerminalZshAutosuggestions bool    `json:"terminalZshAutosuggestions"`
+	TerminalZshRobbyrussell    bool    `json:"terminalZshRobbyrussellTheme"`
 	TerminalLocale             string  `json:"terminalLocale"`
 	TerminalFont               string  `json:"terminalFont"`
 	TerminalFallbackFont       string  `json:"terminalFallbackFont"`
@@ -45,6 +48,9 @@ func DefaultSettings() Settings {
 		TerminalShell:              "zsh",
 		TerminalAutoInstallZsh:     true,
 		TerminalAutoInstallOhMyZsh: true,
+		TerminalZshSyntaxHighlight: true,
+		TerminalZshAutosuggestions: true,
+		TerminalZshRobbyrussell:    true,
 		TerminalLocale:             "C.UTF-8",
 		TerminalFont:               "JetBrains Mono",
 		TerminalFallbackFont:       "PingFang SC",

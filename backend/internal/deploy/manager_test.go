@@ -544,6 +544,16 @@ func TestManagerRestoresPersistedDeploymentAndAllowsSnapshot(t *testing.T) {
 	if !restored.Restored || restored.Status != "stopped" {
 		t.Fatalf("unexpected restored deployment: %+v", restored)
 	}
+	restoredLogs, _, _, err := restarted.ReadLogs(dep.DeployID, 0)
+	if err != nil {
+		t.Fatalf("ReadLogs on restored deployment: %v", err)
+	}
+	if !strings.Contains(string(restoredLogs), "installed") {
+		t.Fatalf("expected persisted deployment logs after restart, got %q", string(restoredLogs))
+	}
+	if !strings.Contains(string(restoredLogs), "restored deployment record") {
+		t.Fatalf("expected restored marker after persisted logs, got %q", string(restoredLogs))
+	}
 	if _, err := restarted.SaveSnapshot(context.Background(), dep.DeployID); err != nil {
 		t.Fatalf("SaveSnapshot on restored deployment failed: %v", err)
 	}

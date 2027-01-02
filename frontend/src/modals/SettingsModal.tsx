@@ -56,6 +56,15 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
   const [terminalAutoInstallOhMyZsh, setTerminalAutoInstallOhMyZsh] = useState(
     settings.terminalAutoInstallOhMyZsh,
   );
+  const [terminalZshSyntaxHighlighting, setTerminalZshSyntaxHighlighting] = useState(
+    settings.terminalZshSyntaxHighlighting,
+  );
+  const [terminalZshAutosuggestions, setTerminalZshAutosuggestions] = useState(
+    settings.terminalZshAutosuggestions,
+  );
+  const [terminalZshRobbyrussellTheme, setTerminalZshRobbyrussellTheme] = useState(
+    settings.terminalZshRobbyrussellTheme,
+  );
   const [terminalLocale, setTerminalLocale] = useState(settings.terminalLocale);
   const [terminalFont, setTerminalFont] = useState(settings.terminalFont);
   const [terminalFallbackFont, setTerminalFallbackFont] = useState(settings.terminalFallbackFont);
@@ -76,6 +85,9 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
     setTerminalShell(settings.terminalShell);
     setTerminalAutoInstallZsh(settings.terminalAutoInstallZsh);
     setTerminalAutoInstallOhMyZsh(settings.terminalAutoInstallOhMyZsh);
+    setTerminalZshSyntaxHighlighting(settings.terminalZshSyntaxHighlighting);
+    setTerminalZshAutosuggestions(settings.terminalZshAutosuggestions);
+    setTerminalZshRobbyrussellTheme(settings.terminalZshRobbyrussellTheme);
     setTerminalLocale(settings.terminalLocale);
     setTerminalFont(settings.terminalFont);
     setTerminalFallbackFont(settings.terminalFallbackFont);
@@ -154,6 +166,9 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
       terminalShell,
       terminalAutoInstallZsh,
       terminalAutoInstallOhMyZsh,
+      terminalZshSyntaxHighlighting,
+      terminalZshAutosuggestions,
+      terminalZshRobbyrussellTheme,
       terminalLocale,
       terminalFont,
       terminalFallbackFont,
@@ -298,6 +313,42 @@ export function SettingsModal({ open, onClose, onCheckUpdates }: SettingsModalPr
               type="checkbox"
               checked={terminalAutoInstallOhMyZsh}
               onChange={(e) => setTerminalAutoInstallOhMyZsh(e.target.checked)}
+              className="h-4 w-4 accent-amber-accent"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
+            <div>
+              <div className="font-medium text-text-primary">zsh-syntax-highlighting</div>
+              <div className="text-[11px] text-text-muted">开启 zsh 命令语法高亮（自动安装插件到远端 ~/.oh-my-zsh/custom/plugins）</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={terminalZshSyntaxHighlighting}
+              onChange={(e) => setTerminalZshSyntaxHighlighting(e.target.checked)}
+              className="h-4 w-4 accent-amber-accent"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
+            <div>
+              <div className="font-medium text-text-primary">zsh-autosuggestions</div>
+              <div className="text-[11px] text-text-muted">根据历史命令显示灰色自动建议</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={terminalZshAutosuggestions}
+              onChange={(e) => setTerminalZshAutosuggestions(e.target.checked)}
+              className="h-4 w-4 accent-amber-accent"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between rounded-md bg-canvas/70 px-3 py-2.5 text-xs">
+            <div>
+              <div className="font-medium text-text-primary">robbyrussell 主题</div>
+              <div className="text-[11px] text-text-muted">设置 ZSH_THEME=&quot;robbyrussell&quot;</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={terminalZshRobbyrussellTheme}
+              onChange={(e) => setTerminalZshRobbyrussellTheme(e.target.checked)}
               className="h-4 w-4 accent-amber-accent"
             />
           </label>

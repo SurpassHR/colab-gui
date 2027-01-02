@@ -20,6 +20,7 @@ type Info struct {
 	SessionName    string `json:"sessionName"`
 	Title          string `json:"title"`
 	Status         string `json:"status"`
+	Origin         string `json:"origin,omitempty"`
 	BufferBytes    int    `json:"bufferBytes"`
 	MaxBufferBytes int    `json:"maxBufferBytes"`
 }
@@ -29,6 +30,7 @@ type termSession struct {
 	accountID   string
 	sessionName string
 	title       string
+	origin      string
 	sshSess     sshbus.Session
 	stdin       io.WriteCloser
 	ring        *RingBuffer
@@ -55,6 +57,68 @@ func NewManager(bus *sshbus.Bus, store *config.Store) *Manager {
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+func buildZshFeatureScript(settings config.Settings) string {
+	var pluginInstalls, pluginNames strings.Builder
+	if settings.TerminalZshAutosuggestions {
+		pluginInstalls.WriteString(`  if [ ! -d "$HOME/.oh-my-zsh/custom/plugins/zsh-autosuggestions" ] && command -v git >/dev/null 2>&1; then
+    timeout 90 git clone --depth=1 https://github.com/zsh-users/zsh-autosuggestions.git "$HOME/.oh-my-zsh/custom/plugins/zsh-autosuggestions" >/dev/null 2>&1 || true
+  fi
+`)
+		pluginNames.WriteString(" zsh-autosuggestions")
+	}
+	if settings.TerminalZshSyntaxHighlight {
+		pluginInstalls.WriteString(`  if [ ! -d "$HOME/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting" ] && command -v git >/dev/null 2>&1; then
+    timeout 90 git clone --depth=1 https://github.com/zsh-users/zsh-syntax-highlighting.git "$HOME/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting" >/dev/null 2>&1 || true
+  fi
+`)
+		pluginNames.WriteString(" zsh-syntax-highlighting")
+	}
+	pluginList := strings.TrimSpace(pluginNames.String())
+	theme := "False"
+	if settings.TerminalZshRobbyrussell {
+		theme = "True"
+	}
+	script := `  if [ -d "$HOME/.oh-my-zsh" ]; then
+    mkdir -p "$HOME/.oh-my-zsh/custom/plugins"
+` + pluginInstalls.String() + `    if command -v python3 >/dev/null 2>&1; then
+      python3 - <<'PY'
+import os, re
+theme = ` + theme + `
+plugins = "` + pluginList + `".split()
+home = os.path.expanduser("~")
+omz = os.path.join(home, ".oh-my-zsh")
+zshrc = os.path.join(home, ".zshrc")
+if not os.path.isdir(omz):
+    raise SystemExit(0)
+if os.path.isfile(zshrc):
+    with open(zshrc, "r", encoding="utf-8", errors="ignore") as f:
+        content = f.read()
+else:
+    content = 'export ZSH="$HOME/.oh-my-zsh"\nZSH_THEME="robbyrussell"\nplugins=(git)\nsource $ZSH/oh-my-zsh.sh\n'
+start = "# >>> colab-gui zsh config >>>"
+end = "# <<< colab-gui zsh config <<<"
+content = re.sub(r"\n?" + re.escape(start) + r".*?" + re.escape(end) + r"\n?", "\n", content, flags=re.S)
+block_lines = []
+if theme:
+    block_lines.append('ZSH_THEME="robbyrussell"')
+if plugins:
+    block_lines.append("plugins+=(" + " ".join(plugins) + ")")
+if block_lines:
+    block = start + "\n" + "\n".join(block_lines) + "\n" + end + "\n"
+    match = re.search(r"(?m)^[ \t]*source[ \t]+[^\n]*oh-my-zsh\.sh[^\n]*$", content)
+    if match:
+        content = content[:match.start()] + block + content[match.start():]
+    else:
+        content = content.rstrip("\n") + "\n" + block
+with open(zshrc, "w", encoding="utf-8") as f:
+    f.write(content)
+PY
+    fi
+  fi
+`
+	return script
 }
 
 func buildStartShell(settings config.Settings) string {
@@ -88,11 +152,51 @@ fi
   fi
 `)
 	}
+	b.WriteString(buildZshFeatureScript(settings))
 	b.WriteString("  export SHELL=\"$(command -v zsh)\"\n  exec zsh -l -o NO_PROMPT_SP\nelse\n  exec ${SHELL:-/bin/bash} -l\nfi\n")
 	return b.String()
 }
 
+func buildExecStartShell(settings config.Settings, token, command, cwd string) string {
+	displayCwd := strings.TrimSpace(cwd)
+	if displayCwd == "" {
+		displayCwd = "/content"
+	}
+	var b strings.Builder
+	b.WriteString("cd /content 2>/dev/null\n")
+	locale := settings.TerminalLocale
+	if locale == "" {
+		locale = "C.UTF-8"
+	}
+	b.WriteString("export LANG=" + shellQuote(locale) + " LC_ALL=" + shellQuote(locale) + "\n")
+	b.WriteString("printf '\\033[1;32m➜\\033[0m  \\033[36m%s\\033[0m %s\\n' " +
+		shellQuote(displayCwd) + " " + shellQuote(command) + "\n")
+	b.WriteString("printf '\\033]777;__COLAB_MCP_BEGIN_" + token + "__\\007'\n")
+	b.WriteString("{ ")
+	if strings.TrimSpace(cwd) != "" {
+		b.WriteString("cd " + shellQuote(cwd) + " && ")
+	}
+	b.WriteString("bash -lc " + shellQuote(command) + "; }; __colab_mcp_ec=$?\n")
+	b.WriteString("printf '\\033]777;__COLAB_MCP_END_" + token + "_%d__\\007' \"$__colab_mcp_ec\"\n")
+	b.WriteString(buildStartShell(settings))
+	return b.String()
+}
+
 func (m *Manager) Create(ctx context.Context, accountID, sessionName string, cols, rows int) (Info, error) {
+	settings, _ := m.store.LoadSettings()
+	return m.create(ctx, accountID, sessionName, cols, rows, buildStartShell(settings), "user")
+}
+
+func (m *Manager) CreateExec(ctx context.Context, accountID, sessionName, command, cwd string, cols, rows int) (Info, string, error) {
+	settings, _ := m.store.LoadSettings()
+	raw := make([]byte, 8)
+	_, _ = rand.Read(raw)
+	token := hex.EncodeToString(raw)
+	info, err := m.create(ctx, accountID, sessionName, cols, rows, buildExecStartShell(settings, token, command, cwd), "mcp")
+	return info, token, err
+}
+
+func (m *Manager) create(ctx context.Context, accountID, sessionName string, cols, rows int, startCommand, origin string) (Info, error) {
 	if cols <= 0 {
 		cols = 120
 	}
@@ -129,7 +233,7 @@ func (m *Manager) Create(ctx context.Context, accountID, sessionName string, col
 	stderr, _ := sess.StderrPipe()
 
 	settings, _ := m.store.LoadSettings()
-	if err := sess.Start(buildStartShell(settings)); err != nil {
+	if err := sess.Start(startCommand); err != nil {
 		_ = sess.Close()
 		return Info{}, fmt.Errorf("start remote shell: %w", err)
 	}
@@ -147,6 +251,7 @@ func (m *Manager) Create(ctx context.Context, accountID, sessionName string, col
 		accountID:   accountID,
 		sessionName: sessionName,
 		title:       sessionName + " · " + shellName,
+		origin:      origin,
 		sshSess:     sess,
 		stdin:       stdin,
 		ring:        NewRingBuffer(DefaultRingBufferSize),
@@ -202,6 +307,7 @@ func (m *Manager) Create(ctx context.Context, accountID, sessionName string, col
 		SessionName:    ts.sessionName,
 		Title:          ts.title,
 		Status:         ts.status,
+		Origin:         ts.origin,
 		BufferBytes:    ts.ring.Len(),
 		MaxBufferBytes: DefaultRingBufferSize,
 	}, nil
@@ -219,6 +325,7 @@ func (m *Manager) List() []Info {
 			SessionName:    ts.sessionName,
 			Title:          ts.title,
 			Status:         ts.status,
+			Origin:         ts.origin,
 			BufferBytes:    ts.ring.Len(),
 			MaxBufferBytes: DefaultRingBufferSize,
 		})

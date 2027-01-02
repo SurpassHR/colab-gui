@@ -390,6 +390,52 @@ function SettingsWindowContent() {
                     className="h-4 w-4 accent-amber-accent"
                   />
                 </label>
+                <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
+                  <div>
+                    <div className="font-medium text-text-primary">zsh-syntax-highlighting</div>
+                    <div className="mt-0.5 text-[11px] text-text-muted">
+                      开启 zsh 命令语法高亮（自动安装插件到 ~/.oh-my-zsh/custom/plugins）
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={draft.terminalZshSyntaxHighlighting}
+                    onChange={(e) =>
+                      patchDraft({ terminalZshSyntaxHighlighting: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-amber-accent"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
+                  <div>
+                    <div className="font-medium text-text-primary">zsh-autosuggestions</div>
+                    <div className="mt-0.5 text-[11px] text-text-muted">
+                      根据历史命令显示灰色自动建议
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={draft.terminalZshAutosuggestions}
+                    onChange={(e) => patchDraft({ terminalZshAutosuggestions: e.target.checked })}
+                    className="h-4 w-4 accent-amber-accent"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-4 py-3">
+                  <div>
+                    <div className="font-medium text-text-primary">robbyrussell 主题</div>
+                    <div className="mt-0.5 text-[11px] text-text-muted">
+                      设置 ZSH_THEME=&quot;robbyrussell&quot;
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={draft.terminalZshRobbyrussellTheme}
+                    onChange={(e) =>
+                      patchDraft({ terminalZshRobbyrussellTheme: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-amber-accent"
+                  />
+                </label>
               </div>
             </div>
           )}

@@ -51,6 +51,7 @@ export interface TerminalInfo {
   sessionName: string;
   title: string;
   status: 'connected' | 'reconnecting' | 'exited';
+  origin?: 'user' | 'mcp';
   bufferBytes: number;
   maxBufferBytes: number;
   reconnectSeq?: number;
@@ -164,6 +165,9 @@ export interface AppSettings {
   terminalShell: 'zsh' | 'bash';
   terminalAutoInstallZsh: boolean;
   terminalAutoInstallOhMyZsh: boolean;
+  terminalZshSyntaxHighlighting: boolean;
+  terminalZshAutosuggestions: boolean;
+  terminalZshRobbyrussellTheme: boolean;
   terminalLocale: string;
   terminalFont: string;
   terminalFallbackFont: string;

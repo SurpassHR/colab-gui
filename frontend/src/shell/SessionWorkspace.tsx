@@ -70,6 +70,7 @@ export function SessionWorkspace({
   const {
     accounts,
     terminals,
+    terminalFocus,
     deployments,
     telemetry,
     isLiveMode,
@@ -105,6 +106,7 @@ export function SessionWorkspace({
   const sessionTerminals = terminals.filter(
     (t) => t.accountId === accountId && t.sessionName === sessionName,
   );
+  const userTerminals = sessionTerminals.filter((t) => t.origin !== 'mcp');
   const activeDeploy = deployments.find(
     (d) =>
       d.accountId === accountId &&
@@ -124,9 +126,9 @@ export function SessionWorkspace({
 
   const sessionKey = `${accountId}::${sessionName}`;
   const effectivePrimaryTermId =
-    primaryTermId && sessionTerminals.some((t) => t.id === primaryTermId)
+    primaryTermId && userTerminals.some((t) => t.id === primaryTermId)
       ? primaryTermId
-      : (sessionTerminals[0]?.id ?? '');
+      : (userTerminals[0]?.id ?? '');
 
   useEffect(() => {
     setPrimaryTerminated(false);
@@ -146,8 +148,10 @@ export function SessionWorkspace({
       }
       return;
     }
-    if (!primaryTermId || !sessionTerminals.some((t) => t.id === primaryTermId)) {
-      setPrimaryTermId(sessionTerminals[0].id);
+    if (userTerminals.length === 0) {
+      if (primaryTermId) setPrimaryTermId('');
+    } else if (!primaryTermId || !userTerminals.some((t) => t.id === primaryTermId)) {
+      setPrimaryTermId(userTerminals[0].id);
     }
     if (splitOpen && !creatingSecondaryTerm && secondaryTermId) {
       if (!sessionTerminals.some((t) => t.id === secondaryTermId)) {
@@ -155,11 +159,56 @@ export function SessionWorkspace({
         setSecondaryConnectFailed(false);
         setSplitMode('none');
       }
-    } else if (splitOpen && !creatingSecondaryTerm && sessionTerminals.length > 1) {
-      const other = sessionTerminals.find((t) => t.id !== primaryTermId);
+    } else if (splitOpen && !creatingSecondaryTerm && userTerminals.length > 1) {
+      const other = userTerminals.find((t) => t.id !== primaryTermId);
       if (other) setSecondaryTermId(other.id);
     }
-  }, [primaryTermId, secondaryTermId, sessionTerminals, splitOpen, creatingSecondaryTerm]);
+  }, [
+    primaryTermId,
+    secondaryTermId,
+    sessionTerminals,
+    userTerminals,
+    splitOpen,
+    creatingSecondaryTerm,
+  ]);
+
+  const terminalFocusHandledRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!terminalFocus) return;
+    if (terminalFocus.accountId !== accountId || terminalFocus.sessionName !== sessionName) return;
+    if (terminalFocus.seq === terminalFocusHandledRef.current) return;
+    const focused = sessionTerminals.find((t) => t.id === terminalFocus.terminalId);
+    if (!focused) return;
+    if (focused.origin === 'mcp') {
+      terminalFocusHandledRef.current = terminalFocus.seq;
+      if (secondaryTermId !== focused.id) {
+        setSplitMode((prev) => (prev === 'none' ? 'horizontal' : prev));
+        setSecondaryTermId(focused.id);
+        setSecondaryConnectFailed(false);
+      }
+      return;
+    }
+    if (!effectivePrimaryTermId || effectivePrimaryTermId === focused.id) {
+      terminalFocusHandledRef.current = terminalFocus.seq;
+      setPrimaryTermId(focused.id);
+      setPrimaryTerminated(false);
+      return;
+    }
+    terminalFocusHandledRef.current = terminalFocus.seq;
+    if (secondaryTermId !== focused.id) {
+      setSplitMode((prev) => (prev === 'none' ? 'horizontal' : prev));
+      setSecondaryTermId(focused.id);
+      setSecondaryConnectFailed(false);
+    }
+  }, [
+    terminalFocus,
+    accountId,
+    sessionName,
+    sessionTerminals,
+    effectivePrimaryTermId,
+    secondaryTermId,
+  ]);
 
   const handleOpenTerminal = async (targetSplitMode?: TerminalSplitMode) => {
     const isSecondary = Boolean(targetSplitMode && targetSplitMode !== 'none');
@@ -220,7 +269,7 @@ export function SessionWorkspace({
 
   useEffect(() => {
     if (!isActive || !session || session.remoteOnly || activeDeploy) return;
-    if (sessionTerminals.length > 0) {
+    if (userTerminals.length > 0) {
       autoConnectKeyRef.current = sessionKey;
       setAutoConnectFailed(false);
       setPrimaryTerminated(false);
@@ -237,7 +286,7 @@ export function SessionWorkspace({
     Boolean(session),
     Boolean(session?.remoteOnly),
     Boolean(activeDeploy),
-    sessionTerminals.length,
+    userTerminals.length,
     isDesktopMode,
     isLiveMode,
     creatingTerm,
@@ -255,7 +304,7 @@ export function SessionWorkspace({
     }
     // Optimistically split at frame 0 so the user immediately sees the second pane & Instant Prompt
     setSplitMode(nextMode);
-    const existingOther = sessionTerminals.find((t) => t.id !== effectivePrimaryTermId);
+    const existingOther = userTerminals.find((t) => t.id !== effectivePrimaryTermId);
     if (existingOther) {
       setSecondaryTermId(existingOther.id);
       setSecondaryConnectFailed(false);

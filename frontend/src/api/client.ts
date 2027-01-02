@@ -394,6 +394,7 @@ export class ApiClient {
       'ports_updated',
       'ssh_disconnected',
       'deployment_updated',
+      'terminal_created',
     ];
     for (const name of eventNames) {
       es.addEventListener(name, (evt) => {
